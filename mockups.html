@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RyansGym — propostas visuais</title>
+<style>
+  :root { color-scheme: light; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif; color: #171717; background: #f4f4f5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px; }
+  header { max-width: 1500px; margin: 0 auto 24px; display:flex; align-items:end; justify-content:space-between; gap:20px; }
+  h1 { margin:0; font-size:30px; letter-spacing:-.04em; font-weight:680; }
+  header p { color:#68686e; margin:6px 0 0; }
+  .options { max-width:1500px; margin:0 auto; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; }
+  .proposal { background:#fff; border:1px solid #e4e4e7; border-radius:16px; overflow:hidden; box-shadow:0 8px 28px #1111110a; }
+  .caption { padding:15px 18px; border-bottom:1px solid #e9e9ec; }
+  .caption h2 { margin:0; font-size:15px; font-weight:650; }
+  .caption p { margin:3px 0 0; color:#71717a; font-size:12px; }
+  .app { min-height:480px; display:grid; grid-template:54px 1fr / 162px 1fr; background:#fafafa; color:#1c1c1e; }
+  .top { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; padding:0 20px; border-bottom:1px solid #e6e6e8; background:#fff; }
+  .brand { display:flex; align-items:center; gap:9px; font-size:16px; font-weight:700; letter-spacing:-.05em; }
+  .mark { display:grid; place-items:center; height:24px; width:24px; color:white; background:#b32632; border-radius:7px; font-size:12px; font-weight:750; }
+  .tools { display:flex; align-items:center; gap:18px; color:#66666d; font-size:11px; }
+  nav { padding:18px 10px; background:#fff; border-right:1px solid #e6e6e8; }
+  nav div { display:flex; align-items:center; gap:10px; color:#626269; font-size:12px; padding:10px; margin-bottom:4px; border-radius:8px; }
+  nav .active { color:#a51f2b; background:#fff0f1; font-weight:650; }
+  .glyph { width:16px; text-align:center; font-size:15px; }
+  main { padding:24px 26px; min-width:0; }
+  .title-row { display:flex; justify-content:space-between; align-items:start; margin-bottom:20px; }
+  .eyebrow { color:#77777e; font-size:10px; margin-bottom:3px; }
+  h3 { font-size:27px; letter-spacing:-.045em; line-height:1.1; margin:0; font-weight:660; }
+  .sub { color:#72727a; font-size:11px; margin-top:5px; }
+  .button { display:inline-flex; align-items:center; gap:6px; color:white; border:0; border-radius:7px; padding:9px 12px; background:#b32632; font:600 11px inherit; white-space:nowrap; }
+  .week { display:grid; grid-template-columns:repeat(7,1fr); border:1px solid #e5e5e8; border-radius:9px; overflow:hidden; background:#fff; margin-bottom:14px; }
+  .day { padding:9px 3px; text-align:center; color:#77777e; font-size:9px; border-right:1px solid #eeeeef; }
+  .day:last-child { border:0; }
+  .day b { display:block; font-size:13px; color:#29292d; font-weight:620; margin-top:2px; }
+  .day.selected { background:#b32632; color:#ffe8e9; }
+  .day.selected b { color:#fff; }
+  .panel { background:#fff; border:1px solid #e6e6e8; border-radius:10px; overflow:hidden; }
+  .panel-head { padding:14px 16px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #ededee; }
+  .panel-head b { font-size:13px; font-weight:640; }
+  .panel-head small { display:block; color:#75757c; font-size:10px; margin-top:3px; }
+  .today { color:#a51f2b; background:#fff1f2; border-radius:99px; padding:4px 8px; font-size:9px; }
+  .panel-body { padding:18px 16px; }
+  .rest { color:#71717a; font-size:11px; padding:8px 0 14px; }
+  .line { height:1px; background:#efeff0; margin:7px 0 14px; }
+  .panel-foot { display:flex; justify-content:space-between; align-items:center; }
+  .iconbox { display:grid; place-items:center; width:30px; height:30px; border-radius:8px; background:#f5f5f6; color:#a51f2b; }
+  .secondary { padding:8px 10px; border:1px solid #dfdfe2; border-radius:7px; color:#414147; background:#fff; font-size:10px; font-weight:600; }
+  .detail { margin-top:14px; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .detail article { border-top:1px solid #e5e5e8; padding:10px 0; }
+  .detail strong { display:block; font-size:17px; letter-spacing:-.04em; }
+  .detail span { color:#75757c; font-size:9px; }
+  /* B: restrained graphite canvas and a more structural rail. */
+  .variant-b .app { background:#f3f3f4; grid-template-columns:162px 1fr; }
+  .variant-b .top, .variant-b nav { background:#f8f8f9; }
+  .variant-b nav { border-right:0; }
+  .variant-b nav .active { background:transparent; border-left:2px solid #ad2531; border-radius:0; padding-left:8px; }
+  .variant-b .panel { border:0; border-radius:8px; box-shadow:0 1px 2px #0000000c; }
+  .variant-b .panel-head { border-bottom:0; padding-bottom:5px; }
+  .variant-b .panel-body { padding-top:8px; }
+  .variant-b .week { border:0; border-radius:7px; background:#e8e8ea; gap:1px; }
+  .variant-b .day { background:#f8f8f9; border:0; }
+  .variant-b .day.selected { background:#ad2531; }
+  .variant-b .secondary { border:0; background:#ededee; }
+  @media(max-width:900px) { body{padding:18px}.options{grid-template-columns:1fr}.app{min-height:440px} }
+  @media(max-width:540px) { body{padding:12px}.app{grid-template-columns:1fr;grid-template-rows:50px auto auto}.top{grid-column:1}.app nav{display:flex;gap:2px;overflow:hidden;padding:5px;border-right:0;border-bottom:1px solid #e6e6e8}.app nav div{padding:8px 7px;margin:0;gap:5px;font-size:10px;white-space:nowrap}.glyph{font-size:12px;width:13px}.app main{padding:18px 14px}.app .tools{gap:9px}.app .tools span:first-child{display:none} }
+</style>
+</head>
+<body>
+<header><div><h1>RyansGym · propostas de visual</h1><p>Mesmo fluxo atual, com duas leituras mais sóbrias para o vermelho.</p></div></header>
+<div class="options">
+  <section class="proposal">
+    <div class="caption"><h2>A — Branco e vermelho</h2><p>Fundo claro, vermelho em ações e seleção, cartões com contorno fino.</p></div>
+    <div class="app">
+      <div class="top"><div class="brand"><span class="mark">R</span>RyansGym</div><div class="tools"><span>↻ &nbsp; Atualizar</span><span>Sair</span></div></div>
+      <nav><div class="active"><span class="glyph">⌁</span>Treino</div><div><span class="glyph">♧</span>Dieta</div><div><span class="glyph">◉</span>Peso</div><div><span class="glyph">↗</span>Desempenho</div></nav>
+      <main><div class="title-row"><div><div class="eyebrow">DOMINGO, 6 DE DEZEMBRO</div><h3>Treino</h3><div class="sub">Seu plano semanal.</div></div><button class="button">＋ &nbsp; Adicionar</button></div>
+        <div class="week"><div class="day selected">Dom<b>6</b></div><div class="day">Seg<b>7</b></div><div class="day">Ter<b>8</b></div><div class="day">Qua<b>9</b></div><div class="day">Qui<b>10</b></div><div class="day">Sex<b>11</b></div><div class="day">Sáb<b>12</b></div></div>
+        <div class="panel"><div class="panel-head"><div><b>Domingo</b><small>Dia de descanso</small></div><span class="today">Hoje</span></div><div class="panel-body"><div class="rest">Recuperação também faz parte do treino.</div><div class="line"></div><div class="panel-foot"><span class="iconbox">⌁</span><button class="secondary">Ver histórico</button></div></div></div>
+        <div class="detail"><article><strong>4 dias</strong><span>de treino nesta semana</span></article><article><strong>12 exercícios</strong><span>no seu plano</span></article></div>
+      </main>
+    </div>
+  </section>
+  <section class="proposal variant-b">
+    <div class="caption"><h2>B — Grafite e vermelho</h2><p>Menos superfícies, navegação discreta e uma hierarquia mais editorial.</p></div>
+    <div class="app">
+      <div class="top"><div class="brand"><span class="mark">R</span>RyansGym</div><div class="tools"><span>↻ &nbsp; Atualizar</span><span>Sair</span></div></div>
+      <nav><div class="active"><span class="glyph">⌁</span>Treino</div><div><span class="glyph">♧</span>Dieta</div><div><span class="glyph">◉</span>Peso</div><div><span class="glyph">↗</span>Desempenho</div></nav>
+      <main><div class="title-row"><div><div class="eyebrow">DOMINGO, 6 DE DEZEMBRO</div><h3>Treino</h3><div class="sub">Seu plano semanal.</div></div><button class="button">＋ &nbsp; Adicionar</button></div>
+        <div class="week"><div class="day selected">Dom<b>6</b></div><div class="day">Seg<b>7</b></div><div class="day">Ter<b>8</b></div><div class="day">Qua<b>9</b></div><div class="day">Qui<b>10</b></div><div class="day">Sex<b>11</b></div><div class="day">Sáb<b>12</b></div></div>
+        <div class="panel"><div class="panel-head"><div><b>Domingo</b><small>Dia de descanso</small></div><span class="today">Hoje</span></div><div class="panel-body"><div class="rest">Recuperação também faz parte do treino.</div><div class="line"></div><div class="panel-foot"><span class="iconbox">⌁</span><button class="secondary">Ver histórico</button></div></div></div>
+        <div class="detail"><article><strong>4 dias</strong><span>de treino nesta semana</span></article><article><strong>12 exercícios</strong><span>no seu plano</span></article></div>
+      </main>
+    </div>
+  </section>
+</div>
+</body>
+</html>

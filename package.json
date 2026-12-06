@@ -1,0 +1,21 @@
+{
+  "name": "ryansgym",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --format=esm --target=safari16.4 --outfile=public/assets/ryansgym.js",
+    "start": "node server.mjs",
+    "test": "npm run build && node --test test/*.test.mjs server.test.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,484 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { AppState, Food, Goal, MacroValues, Meal, SectionProps } from './types';
+import { Form, ImportDialog, Icon, Modal } from './ui';
+import { dateLabel, display, nutrients, number, parseImport, totals, uid } from './core';
+import { api } from './api';
+import { foodCatalog, type CatalogFood } from './food-data';
+import { findFoods, scalePortion } from './food-search';
+
+type DietModal = 'goal' | 'meal' | 'import' | null;
+
+interface FoodDraft {
+  id: string;
+  name: string;
+  grams: string;
+  catalogId?: string;
+  kcal: string;
+  carbs: string;
+  protein: string;
+  fat: string;
+  needsReview: boolean;
+  status: string;
+}
+
+interface NutritionEstimate extends MacroValues {
+  name: string;
+  confidence?: 'high' | 'medium' | 'low';
+}
+
+const macroFields: Array<{ key: keyof MacroValues; label: string; unit: string }> = nutrients;
+
+function currentGoal(goals: Goal[], today: string) {
+  return [...goals]
+    .filter((goal) => goal.date <= today)
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+}
+
+function Field({ label, name, value, onChange, inputMode = 'decimal', required = true }: {
+  label: string;
+  name: string;
+  value: string | number;
+  onChange: (value: string) => void;
+  inputMode?: 'decimal' | 'text';
+  required?: boolean;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        name={name}
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        inputMode={inputMode}
+        required={required}
+        autoComplete="off"
+      />
+    </label>
+  );
+}
+
+function MacroInputs({ values, onChange, required = true }: {
+  values: Record<keyof MacroValues, string>;
+  onChange: (key: keyof MacroValues, value: string) => void;
+  required?: boolean;
+}) {
+  return (
+    <div className="fields">
+      {macroFields.map(({ key, label, unit }) => (
+        <Field
+          key={key}
+          label={`${label} (${unit})`}
+          name={key}
+          value={values[key]}
+          required={required}
+          onChange={(value) => onChange(key, value)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function valuesFromGoal(goal?: Goal | MacroValues): Record<keyof MacroValues, string> {
+  return Object.fromEntries(macroFields.map(({ key }) => [key, goal?.[key] === undefined ? '' : String(goal[key])])) as Record<keyof MacroValues, string>;
+}
+
+function parseMacros(values: Record<keyof MacroValues, string>, allowZero = true): MacroValues {
+  const result = {} as MacroValues;
+  for (const { key, label } of macroFields) {
+    const amount = number(values[key]);
+    if (!Number.isFinite(amount) || amount < 0 || (!allowZero && amount === 0)) {
+      throw new Error(`Informe um valor válido para ${label.toLowerCase()}.`);
+    }
+    result[key] = amount;
+  }
+  return result;
+}
+
+function GoalEditor({ initial, imported, today, state, save, close }: {
+  initial?: Goal | MacroValues;
+  imported: boolean;
+  today: string;
+  state: AppState;
+  save: (next: AppState) => Promise<boolean>;
+  close: () => void;
+}) {
+  const [values, setValues] = useState(() => valuesFromGoal(initial));
+  const [error, setError] = useState('');
+  return (
+    <Modal title={imported ? 'Revisar metas importadas' : 'Metas diárias'} close={close}>
+      <Form
+        action={imported ? 'Aplicar metas' : 'Salvar metas'}
+        onDone={close}
+        onSave={async () => {
+          try {
+            const nextValues = parseMacros(values, false);
+            const nextGoals = [...state.goals.filter((goal) => goal.date !== today), { date: today, ...nextValues }];
+            setError('');
+            return save({ ...state, goals: nextGoals });
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : 'Confira os valores informados.');
+            return false;
+          }
+        }}
+      >
+        <p className="muted">Defina o que quer atingir por dia. Cada mudança fica registrada a partir de hoje.</p>
+        <MacroInputs values={values} onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))} />
+        {error && <p className="error" role="alert">{error}</p>}
+      </Form>
+    </Modal>
+  );
+}
+
+function toDraft(food?: Food): FoodDraft {
+  return {
+    id: uid(),
+    name: food?.name ?? '',
+    grams: food ? String(food.grams) : '',
+    catalogId: food?.catalogId,
+    kcal: food ? String(food.kcal) : '',
+    carbs: food ? String(food.carbs) : '',
+    protein: food ? String(food.protein) : '',
+    fat: food ? String(food.fat) : '',
+    needsReview: false,
+    status: '',
+  };
+}
+
+function toFood(draft: FoodDraft): Food {
+  const grams = number(draft.grams);
+  if (!draft.name.trim() || !Number.isFinite(grams) || grams <= 0) {
+    throw new Error('Informe o alimento e a quantidade em gramas.');
+  }
+  if (draft.needsReview) {
+    throw new Error('Atualize ou confira os valores nutricionais após mudar o alimento ou a porção.');
+  }
+  if (Object.values({ kcal: draft.kcal, carbs: draft.carbs, protein: draft.protein, fat: draft.fat }).some((value) => !value.trim())) {
+    throw new Error('Selecione um alimento da tabela ou informe os valores nutricionais manualmente.');
+  }
+  const macros = parseMacros({
+    kcal: draft.kcal,
+    carbs: draft.carbs,
+    protein: draft.protein,
+    fat: draft.fat,
+  });
+  return { name: draft.name.trim(), grams, ...macros, ...(draft.catalogId ? { catalogId: draft.catalogId } : {}) };
+}
+
+const emptyMacros = { kcal: '', carbs: '', protein: '', fat: '' };
+
+function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
+  const grams = number(food.grams);
+  const portion = Number.isFinite(grams) && grams > 0 ? scalePortion(entry.per100, grams) : null;
+  return {
+    ...food,
+    name: entry.name,
+    catalogId: entry.id,
+    ...(portion ? valuesFromGoal(portion) : emptyMacros),
+    needsReview: false,
+    status: '',
+  };
+}
+
+function MealEditor({ meal, today, state, save, close }: {
+  meal?: Meal;
+  today: string;
+  state: AppState;
+  save: (next: AppState) => Promise<boolean>;
+  close: () => void;
+}) {
+  const [name, setName] = useState(meal?.name ?? 'Café da manhã');
+  const [foods, setFoods] = useState<FoodDraft[]>(() => meal?.items.length ? meal.items.map(toDraft) : [toDraft()]);
+  const deletingMeal = Boolean(meal && foods.length === 0);
+  const requestIds = useRef(new Map<string, number>());
+  const alive = useRef(true);
+  const [error, setError] = useState('');
+  useEffect(() => () => { alive.current = false; }, []);
+
+  function invalidate(id: string) {
+    requestIds.current.set(id, (requestIds.current.get(id) ?? 0) + 1);
+  }
+
+  function updateFood(id: string, key: keyof FoodDraft, value: string) {
+    if (key !== 'status' && key !== 'needsReview') invalidate(id);
+    setFoods((current) => current.map((food) => {
+      if (food.id !== id) return food;
+      if (key === 'name' || key === 'grams') {
+        if (food[key] === value) return food;
+        if (key === 'grams' && food.catalogId) {
+          const entry = foodCatalog.find(({ id }) => id === food.catalogId);
+          if (entry) return applyCatalogFood({ ...food, grams: value }, entry);
+        }
+        const hadNutrition = Boolean(food.kcal || food.carbs || food.protein || food.fat);
+        return {
+          ...food,
+          [key]: value,
+          catalogId: undefined,
+          status: food.status === 'Calculando estimativa…' ? '' : food.status,
+          ...(hadNutrition ? {
+            ...emptyMacros,
+            needsReview: true,
+            status: 'A porção mudou. Atualize os valores nutricionais.',
+          } : {}),
+        };
+      }
+      if (key === 'kcal' || key === 'carbs' || key === 'protein' || key === 'fat') {
+        const next = { ...food, [key]: value };
+        const complete = Boolean(next.kcal && next.carbs && next.protein && next.fat);
+        return { ...next, needsReview: complete ? false : food.needsReview, status: complete ? 'Valores preenchidos para esta porção.' : food.status === 'Calculando estimativa…' ? '' : food.status };
+      }
+      return { ...food, [key]: value };
+    }));
+  }
+
+  function selectCatalogFood(id: string, entry: CatalogFood) {
+    invalidate(id);
+    setFoods((current) => current.map((food) => food.id === id ? applyCatalogFood(food, entry) : food));
+  }
+
+  async function estimate(food: FoodDraft) {
+    const grams = number(food.grams);
+    if (!food.name.trim() || !Number.isFinite(grams) || grams <= 0) {
+      updateFood(food.id, 'status', 'Informe o alimento e a quantidade em gramas.');
+      return;
+    }
+    const requestId = (requestIds.current.get(food.id) ?? 0) + 1;
+    requestIds.current.set(food.id, requestId);
+    updateFood(food.id, 'status', 'Calculando estimativa…');
+    try {
+      const result = await api<NutritionEstimate>('nutrition', 'POST', { food: food.name.trim(), grams });
+      if (!alive.current || requestIds.current.get(food.id) !== requestId) return;
+      setFoods((current) => current.map((item) => item.id === food.id ? {
+        ...item,
+        name: result.name || item.name,
+        kcal: String(result.kcal),
+        carbs: String(result.carbs),
+        protein: String(result.protein),
+        fat: String(result.fat),
+        needsReview: false,
+        status: `Estimativa com confiança ${result.confidence === 'low' ? 'baixa' : result.confidence === 'high' ? 'alta' : 'média'}. Confira os valores antes de salvar.`,
+      } : item));
+    } catch (reason) {
+      if (alive.current && requestIds.current.get(food.id) === requestId) {
+        const message = reason instanceof Error ? reason.message : 'Não foi possível estimar os valores agora.';
+        setFoods((current) => current.map((item) => item.id === food.id ? { ...item, status: message } : item));
+      }
+    }
+  }
+
+  function removeFood(id: string) {
+    invalidate(id);
+    setFoods((current) => current.filter((food) => food.id !== id));
+  }
+
+  return (
+    <Modal title={meal ? 'Editar refeição' : 'Registrar refeição'} close={close}>
+      <Form
+        action={deletingMeal ? 'Excluir refeição' : 'Salvar refeição'}
+        onDone={close}
+        onSave={async () => {
+          try {
+            if (meal && deletingMeal) {
+              return await save({ ...state, meals: state.meals.filter((entry) => entry.id !== meal.id) });
+            }
+            const items = foods.map(toFood);
+            if (!items.length) throw new Error('Adicione pelo menos um alimento.');
+            const nextMeal: Meal = {
+              id: meal?.id ?? uid(),
+              date: meal?.date ?? today,
+              name: name.trim(),
+              items,
+            };
+            if (!nextMeal.name) throw new Error('Informe o nome da refeição.');
+            setError('');
+            const saved = await save({ ...state, meals: [...state.meals.filter((entry) => entry.id !== nextMeal.id), nextMeal] });
+            if (saved) alive.current = false;
+            return saved;
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : 'Confira os dados da refeição.');
+            return false;
+          }
+        }}
+      >
+        <label className="field">
+          <span>Refeição</span>
+          <select name="meal" value={name} onChange={(event) => setName(event.currentTarget.value)}>
+            {['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'].map((label) => <option key={label}>{label}</option>)}
+          </select>
+        </label>
+        <div className="stack">
+          {foods.map((food, index) => {
+            const selected = foodCatalog.find(({ id }) => id === food.catalogId);
+            const results = !selected && food.name.trim().length >= 2 ? findFoods(foodCatalog, food.name) : [];
+            return (
+              <fieldset className="surface stack" key={food.id}>
+                <legend>Alimento {index + 1}</legend>
+                {(meal || foods.length > 1) && <button className="button button-ghost" type="button" onClick={() => removeFood(food.id)} aria-label={`Remover ${food.name || `alimento ${index + 1}`}`}><Icon name="close" />Remover</button>}
+                <Field label="Alimento" name={`food-${food.id}`} value={food.name} onChange={(value) => updateFood(food.id, 'name', value)} inputMode="text" />
+                {!selected && food.name.trim().length >= 2 && results.length === 0 && <small>Nenhum alimento encontrado na tabela. Use os valores do rótulo.</small>}
+                {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
+                  {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name}</button></li>)}
+                </ul>}
+                <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
+                {selected ? <>
+                  <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte da composição nutricional</a></small>
+                  {food.kcal !== '' && <p className="muted" role="status">{macroFields.map(({ key, label, unit }) => `${label} ${display(Number(food[key]))} ${unit}`).join(' · ')}</p>}
+                </> : <>
+                  {food.status && <p className="muted" role="status">{food.status}</p>}
+                  <details className="manual-food">
+                    <summary>Informar valores manualmente</summary>
+                    <MacroInputs values={food} required={false} onChange={(key, value) => updateFood(food.id, key, value)} />
+                    <button className="button button-ghost" type="button" disabled={food.status === 'Calculando estimativa…'} onClick={() => void estimate(food)}>Estimar com IA</button>
+                  </details>
+                </>}
+              </fieldset>
+            );
+          })}
+        </div>
+        {deletingMeal && <p className="muted">Você removeu todos os alimentos. Confirme a exclusão para tirar esta refeição do diário.</p>}
+        <button className="button button-ghost" type="button" onClick={() => setFoods((current) => [...current, toDraft()])}>
+          <Icon name="plus" /> Adicionar alimento
+        </button>
+        {error && <p className="error" role="alert">{error}</p>}
+      </Form>
+    </Modal>
+  );
+}
+
+export default function Diet({ state, today, save }: SectionProps) {
+  const [modal, setModal] = useState<DietModal>(null);
+  const [editingMeal, setEditingMeal] = useState<Meal | undefined>();
+  const goal = currentGoal(state.goals, today);
+  const meals = state.meals.filter((meal) => meal.date === today);
+  const total = totals(meals);
+  const history = [...state.meals].filter((meal) => meal.date < today).sort((a, b) => b.date.localeCompare(a.date));
+
+  function openMeal(meal?: Meal) {
+    setEditingMeal(meal);
+    setModal('meal');
+  }
+
+  function openGoalEditor(initial: Goal | MacroValues | undefined, imported = false) {
+    setGoalEditor({ initial, imported });
+    setModal('goal');
+  }
+
+  const [goalEditor, setGoalEditor] = useState<{ initial?: Goal | MacroValues; imported: boolean }>();
+
+  const content: ReactNode = (
+    <>
+      <header className="page-heading">
+        <h1>Dieta</h1>
+        <p className="muted">{dateLabel(today)}</p>
+      </header>
+
+      <section className="surface section stack" aria-labelledby="goals-heading">
+        <div className="section-heading between">
+          <div>
+            <h2 id="goals-heading">Metas de hoje</h2>
+          </div>
+          <button className="button button-secondary" type="button" onClick={() => openGoalEditor(goal)}>
+            <Icon name="edit" /> {goal ? 'Editar metas' : 'Definir metas'}
+          </button>
+        </div>
+        <div className="metrics">
+          {macroFields.map(({ key, label, unit }) => {
+            const target = goal?.[key];
+            const consumed = total[key];
+            const remaining = target === undefined ? undefined : target - consumed;
+            const progress = target ? Math.min(consumed / target * 100, 100) : 0;
+            return (
+                <article className={`metric metric-${key}`} key={key}>
+                <span className="metric-label muted">{label}</span>
+                <strong className="metric-value">{display(consumed)} <small>{unit}</small></strong>
+                {target === undefined ? <small className="muted">Meta não definida</small> : (
+                  <>
+                    <div className={`progress metric-progress metric-progress-${key}`} role="progressbar" aria-label={`Progresso de ${label.toLowerCase()}`} aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(consumed, target)}>
+                      <span className="metric-indicator" style={{ width: `${progress}%` }} />
+                    </div>
+                    <small className="muted">
+                      Meta {display(target)} {unit} · {remaining! > 0 ? `faltam ${display(remaining!)} ${unit}` : remaining! < 0 ? `${display(-remaining!)} ${unit} acima` : 'meta atingida'}
+                    </small>
+                  </>
+                )}
+              </article>
+            );
+          })}
+        </div>
+        <button className="button button-ghost" type="button" onClick={() => setModal('import')}>
+          <Icon name="upload" /> Importar metas por JSON
+        </button>
+      </section>
+
+      <section className="section stack" aria-labelledby="meals-heading">
+        <div className="section-heading between">
+          <div>
+            <h2 id="meals-heading">Refeições</h2>
+            <p className="muted">Adicione cada alimento e a quantidade em gramas.</p>
+          </div>
+          <button className="button button-primary" type="button" onClick={() => openMeal()}>
+            <Icon name="plus" /> Registrar refeição
+          </button>
+        </div>
+        {meals.length ? (
+          <div className="meal-list">
+            {meals.map((meal) => {
+              const mealTotal = totals([meal]);
+              return (
+                <article className="surface meal-card" key={meal.id}>
+                  <div className="between row">
+                    <div>
+                      <h3>{meal.name}</h3>
+                      <p className="muted">{meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
+                    </div>
+                    <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name}`}><Icon name="edit" /></button>
+                  </div>
+                  <div className="meal-nutrients row muted">
+                    {macroFields.map(({ key, label, unit }) => <span className={`meal-nutrient meal-nutrient-${key}`} key={key}><span>{label}</span> <strong>{display(mealTotal[key])}</strong> {unit}</span>)}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="empty-state">Nenhuma refeição registrada hoje. Adicione a primeira para acompanhar suas metas.</p>
+        )}
+      </section>
+
+      {history.length > 0 && (
+        <section className="section stack" aria-labelledby="history-heading">
+          <div className="section-heading">
+            <h2 id="history-heading">Histórico</h2>
+            <p className="muted">Refeições registradas em dias anteriores.</p>
+          </div>
+          <div className="record-list">
+            {history.map((meal) => (
+              <article className="record-row" key={meal.id}>
+                <div className="between row">
+                  <div>
+                    <h3>{meal.name}</h3>
+                    <p className="muted">{dateLabel(meal.date)} · {meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
+                  </div>
+                  <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name} de ${dateLabel(meal.date)}`}><Icon name="edit" /></button>
+                </div>
+                <p className="muted">{display(totals([meal]).kcal)} kcal</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
+
+  return (
+    <div className="stack">
+      {content}
+      {modal === 'goal' && <GoalEditor initial={goalEditor?.initial ?? goal} imported={goalEditor?.imported ?? false} today={today} state={state} save={save} close={() => setModal(null)} />}
+      {modal === 'meal' && <MealEditor key={editingMeal?.id ?? 'new'} meal={editingMeal} today={today} state={state} save={save} close={() => setModal(null)} />}
+      {modal === 'import' && <ImportDialog close={() => setModal(null)} onReview={(source) => {
+        const imported = parseImport(source, 'goals');
+        setGoalEditor({ initial: imported, imported: true });
+        setModal('goal');
+      }} />}
+    </div>
+  );
+}

@@ -1,0 +1,29 @@
+export interface MacroValues {
+  kcal: number;
+  carbs: number;
+  protein: number;
+  fat: number;
+}
+
+export interface Goal extends MacroValues { date: string }
+export interface Food extends MacroValues { name: string; grams: number; catalogId?: string }
+export interface Meal { id: string; date: string; name: string; items: Food[] }
+export interface Exercise { id: string; name: string; sets: number; reps: string | number }
+export interface WorkoutDay { day: number; exercises: Exercise[] }
+export interface Series { reps: number; load: number | null }
+export interface WorkoutLog { date: string; id: string; name: string; series: Series[] }
+export interface WeightEntry { date: string; kg: number }
+
+export interface AppState {
+  days: WorkoutDay[];
+  sets: WorkoutLog[];
+  goals: Goal[];
+  meals: Meal[];
+  weights: WeightEntry[];
+}
+
+export interface SectionProps {
+  state: AppState;
+  today: string;
+  save: (next: AppState) => Promise<boolean>;
+}
