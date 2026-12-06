@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppState, BarcodeProduct, Food, Goal, MacroValues, Meal, SectionProps } from './types';
 import { Form, ImportDialog, Icon, Modal } from './ui';
 import { dateLabel, display, nutrients, number, parseImport, totals, uid } from './core';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { foodCatalog, type CatalogFood } from './food-data';
-import { favoriteFoodKey, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
+import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import BarcodeReader from './BarcodeReader';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
@@ -15,6 +15,8 @@ interface FoodDraft {
   grams: string;
   catalogId?: string;
   barcode?: string;
+  unlistedBarcode?: string;
+  manualBarcode?: boolean;
   per100?: Partial<MacroValues>;
   kcal: string;
   carbs: string;
@@ -191,6 +193,8 @@ function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
     name: entry.name,
     catalogId: entry.id,
     barcode: undefined,
+    unlistedBarcode: undefined,
+    manualBarcode: undefined,
     per100: undefined,
     ...(portion ? valuesFromGoal(portion) : emptyMacros),
     needsReview: false,
@@ -243,7 +247,7 @@ function MealEditor({ meal, today, state, save, close }: {
           ...food,
           [key]: value,
           catalogId: undefined,
-          barcode: key === 'name' ? undefined : food.barcode,
+          barcode: key === 'name' && !food.manualBarcode ? undefined : food.barcode,
           per100: undefined,
           status: priorStatus,
           ...(hadNutrition ? {
@@ -274,9 +278,17 @@ function MealEditor({ meal, today, state, save, close }: {
 
   async function lookupBarcode(id: string, barcode: string) {
     setReader(undefined);
+    const favorite = findFavoriteByBarcode(favorites, barcode);
+    if (favorite) {
+      applyFavorite(id, favorite);
+      updateFood(id, 'status', 'Alimento encontrado nos favoritos.');
+      return;
+    }
     invalidate(id);
     const requestId = requestIds.current.get(id);
-    updateFood(id, 'status', 'Buscando produto…');
+    setFoods((current) => current.map((food) => food.id === id
+      ? { ...food, status: 'Buscando produto…', unlistedBarcode: undefined }
+      : food));
     try {
       const product = await api<BarcodeProduct>('food-products/' + encodeURIComponent(barcode));
       if (!alive.current || requestIds.current.get(id) !== requestId) return;
@@ -285,6 +297,7 @@ function MealEditor({ meal, today, state, save, close }: {
         name: product.name,
         catalogId: undefined,
         barcode: product.barcode,
+        manualBarcode: undefined,
         per100: product.per100,
         ...portionFields(product.per100, number(food.grams)),
         needsReview: false,
@@ -292,8 +305,20 @@ function MealEditor({ meal, today, state, save, close }: {
       } : food));
     } catch (reason) {
       if (!alive.current || requestIds.current.get(id) !== requestId) return;
-      updateFood(id, 'status', (reason instanceof Error ? reason.message : 'Não foi possível consultar o produto.') + ' Você pode preencher os dados pelo rótulo.');
+      const message = reason instanceof Error ? reason.message : 'Não foi possível consultar o produto.';
+      setFoods((current) => current.map((food) => food.id === id ? {
+        ...food,
+        status: `Código ${barcode} identificado. ${message} Você pode preencher os dados pelo rótulo.`,
+        unlistedBarcode: reason instanceof ApiError && reason.status === 404 ? barcode : undefined,
+      } : food));
     }
+  }
+
+  function useUnlistedBarcode(id: string, barcode: string) {
+    setFoods((current) => current.map((food) => food.id === id ? {
+      ...food, barcode, catalogId: undefined, per100: undefined, manualBarcode: true, unlistedBarcode: undefined,
+      status: 'Informe o nome e os valores do rótulo. Favorite o alimento para reconhecê-lo pelo código da próxima vez.',
+    } : food));
   }
 
   function applyFavorite(id: string, favorite: Food) {
@@ -439,12 +464,14 @@ function MealEditor({ meal, today, state, save, close }: {
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
                 {food.status && <p className="muted" role="status">{food.status}</p>}
+                {food.unlistedBarcode && <button type="button" className="button button-secondary"
+                  onClick={() => useUnlistedBarcode(food.id, food.unlistedBarcode!)}>Cadastrar pelo rótulo</button>}
                 {food.barcode && food.per100 && <small><a href={`https://world.openfoodfacts.org/product/${food.barcode}`} target="_blank" rel="noreferrer">Consultar produto no Open Food Facts</a></small>}
                 {selected ? <>
                   <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte da composição nutricional</a></small>
                   {food.kcal !== '' && <p className="muted" role="status">{macroFields.map(({ key, label, unit }) => `${label} ${display(Number(food[key]))} ${unit}`).join(' · ')}</p>}
                 </> : <>
-                  <details className="manual-food">
+                  <details className="manual-food" open={food.manualBarcode || undefined}>
                     <summary>{food.per100 ? 'Revisar valores nutricionais' : 'Informar valores manualmente'}</summary>
                     <MacroInputs values={food} required={false} onChange={(key, value) => updateFood(food.id, key, value)} />
                     <button className="button button-ghost" type="button" disabled={food.status === 'Calculando estimativa…'} onClick={() => void estimate(food)}>Estimar com IA</button>

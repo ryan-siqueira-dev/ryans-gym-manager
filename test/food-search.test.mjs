@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { favoriteFoodKey, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
+import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
 
 test('searches ingredients by accent-insensitive name and alias, preserving preparation choices', () => {
   const cooked = { name: 'Arroz polido, cozido', aliases: ['arroz branco'] };
@@ -10,6 +10,12 @@ test('searches ingredients by accent-insensitive name and alias, preserving prep
   assert.deepEqual(findFoods(foods, 'arroz branco'), [cooked, raw]);
   assert.deepEqual(findFoods(foods, 'feijao cozido'), [beans]);
   assert.deepEqual(findFoods(foods, ' '), []);
+});
+
+test('recognizes a saved barcode with or without an EAN-13 leading zero', () => {
+  const food = { name: 'Produto', barcode: '012345678905', grams: 85, kcal: 393, carbs: 53, protein: 8.8, fat: 0 };
+  assert.equal(findFavoriteByBarcode([food], '0012345678905'), food);
+  assert.equal(findFavoriteByBarcode([food], '7891079014295'), undefined);
 });
 
 test('scales values from 100 grams without rounding whole calories or macros', () => {

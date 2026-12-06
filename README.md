@@ -37,6 +37,8 @@ Para alimentos embalados, toque em **Ler código de barras** no registro da refe
 
 Use **Favoritar alimento** para guardar o alimento e a porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
 
+Se a base pública não tiver o produto, use **Cadastrar pelo rótulo** e favorite o alimento. Na próxima leitura ou digitação do mesmo código, o app preenche os dados do seu favorito.
+
 Se desejar usar a estimativa por IA, configure a variável de ambiente `AI_API_KEY` no servidor para habilitar **Estimar com IA**. A chave fica no servidor. O alimento e as gramas informados são enviados ao provedor para sugerir os valores da porção. Você revisa esses valores antes de registrar a refeição.
 
 ## Importar JSON
