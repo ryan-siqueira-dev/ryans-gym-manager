@@ -33,6 +33,10 @@ Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha t
 
 Busque o alimento na tabela brasileira e selecione o preparo correspondente. A composição da porção é calculada a partir dos valores por 100 g, com a fonte indicada no formulário. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
 
+Para alimentos embalados, toque em **Ler código de barras** no registro da refeição. Com HTTPS no iPhone, o app pode usar a câmera traseira. **Digitar código** também funciona no acesso local por HTTP. A consulta envia apenas o código ao Open Food Facts. Confira os valores encontrados e complete os campos em branco pelo rótulo.
+
+Use **Favoritar alimento** para guardar o alimento e a porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
+
 Se desejar usar a estimativa por IA, configure a variável de ambiente `AI_API_KEY` no servidor para habilitar **Estimar com IA**. A chave fica no servidor. O alimento e as gramas informados são enviados ao provedor para sugerir os valores da porção. Você revisa esses valores antes de registrar a refeição.
 
 ## Importar JSON

@@ -34,13 +34,17 @@ test('registers, authenticates, stores state with revision checks, and logs out'
     const initial = await fetch(`${origin}/api/state`, { headers: { cookie } });
     assert.deepEqual(await initial.json(), { state: null, revision: 0 });
 
+    const accountState = {
+      goals: { protein: 120 },
+      favoriteFoods: [{ name: 'Aveia', grams: 40, kcal: 156, carbs: 26.5, protein: 6.8, fat: 2.8 }],
+    };
     const saved = await fetch(`${origin}/api/state`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', origin, cookie },
-      body: JSON.stringify({ state: { goals: { protein: 120 } }, revision: 0 }),
+      body: JSON.stringify({ state: accountState, revision: 0 }),
     });
     assert.equal(saved.status, 200);
-    assert.deepEqual(await saved.json(), { state: { goals: { protein: 120 } }, revision: 1 });
+    assert.deepEqual(await saved.json(), { state: accountState, revision: 1 });
 
     const conflict = await fetch(`${origin}/api/state`, {
       method: 'PUT',
@@ -55,6 +59,15 @@ test('registers, authenticates, stores state with revision checks, and logs out'
     assert.equal(logout.status, 204);
     const afterLogout = await fetch(`${origin}/api/state`, { headers: { cookie } });
     assert.equal(afterLogout.status, 401);
+
+    const login = await fetch(`${origin}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'me@example.com', password: 'a-strong-password' }),
+    });
+    const nextCookie = login.headers.get('set-cookie').split(';')[0];
+    const nextSessionState = await fetch(`${origin}/api/state`, { headers: { cookie: nextCookie } });
+    assert.deepEqual(await nextSessionState.json(), { state: accountState, revision: 1 });
   });
 });
 
@@ -89,6 +102,81 @@ test('does not invent nutrition values when the AI service is unavailable', asyn
       body: JSON.stringify({ food: 'banana', grams: 100 }),
     });
     assert.equal(response.status, 503);
+  });
+});
+
+test('looks up a barcode in Open Food Facts and preserves incomplete and zero nutrition values', async () => {
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const response = await fetch(`${origin}/api/food-products/00123456`, { headers: { cookie } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      barcode: '00123456', name: 'Aveia', per100: { kcal: 0, carbs: 26.5 },
+    });
+  }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(url, 'https://world.openfoodfacts.org/api/v2/product/00123456.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments');
+      assert.match(options.headers['user-agent'], /RyansGym/);
+      return new Response(JSON.stringify({
+        status: 1,
+        product: {
+          code: '00123456', product_name: 'Oats', product_name_pt: 'Aveia',
+          nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: 26.5, proteins_100g: null },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+});
+
+test('validates barcode input and requires an authenticated session for product lookup', async () => {
+  await withServer(async (origin) => {
+    const anonymous = await fetch(`${origin}/api/food-products/12345678`);
+    assert.equal(anonymous.status, 401);
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const invalid = await fetch(`${origin}/api/food-products/1234`, { headers: { cookie } });
+    assert.equal(invalid.status, 400);
+  });
+});
+
+test('distinguishes products missing from the catalog, upstream failures, and malformed payloads', async () => {
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const missing = await fetch(`${origin}/api/food-products/12345678`, { headers: { cookie } });
+    assert.equal(missing.status, 404);
+    const upstreamMissing = await fetch(`${origin}/api/food-products/12345679`, { headers: { cookie } });
+    assert.equal(upstreamMissing.status, 404);
+    const unavailable = await fetch(`${origin}/api/food-products/12345680`, { headers: { cookie } });
+    assert.equal(unavailable.status, 502);
+    const malformed = await fetch(`${origin}/api/food-products/12345681`, { headers: { cookie } });
+    assert.equal(malformed.status, 502);
+  }, {
+    fetchImpl: async (url) => {
+      if (url.endsWith('12345678.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
+        return new Response(JSON.stringify({ status: 0 }), { status: 200 });
+      }
+      if (url.endsWith('12345679.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (url.endsWith('12345681.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
+        return new Response(JSON.stringify({ unexpected: true }), { status: 200 });
+      }
+      throw new Error('The catalog request timed out');
+    },
   });
 });
 

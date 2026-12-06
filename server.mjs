@@ -223,6 +223,70 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
       return;
     }
 
+    const foodProductMatch = method === 'GET' && url.pathname.match(/^\/api\/food-products\/([^/]+)$/);
+    if (foodProductMatch) {
+      if (!user) {
+        sendJson(response, 401, { error: 'Entre na sua conta para consultar alimentos.' });
+        return;
+      }
+      let barcode;
+      try {
+        barcode = decodeURIComponent(foodProductMatch[1]);
+      } catch {
+        sendJson(response, 400, { error: 'Informe um código de barras EAN-8, UPC-A ou EAN-13 válido.' });
+        return;
+      }
+      if (!/^(?:\d{8}|\d{12}|\d{13})$/.test(barcode)) {
+        sendJson(response, 400, { error: 'Informe um código de barras EAN-8, UPC-A ou EAN-13 válido.' });
+        return;
+      }
+      try {
+        const fields = 'code,product_name,product_name_pt,nutriments';
+        const result = await fetchImpl(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json?fields=${encodeURIComponent(fields)}`, {
+          headers: { 'user-agent': 'RyansGym/1.0 (food barcode lookup)' },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (result.status === 404) {
+          sendJson(response, 404, { error: 'Produto não encontrado na base pública.' });
+          return;
+        }
+        if (!result.ok) throw new Error('food-catalog-failed');
+        const payload = await result.json();
+        if (!payload || typeof payload !== 'object' || ![0, 1].includes(payload.status)) {
+          throw new Error('invalid-food-catalog-response');
+        }
+        if (payload.status === 0) {
+          sendJson(response, 404, { error: 'Produto não encontrado na base pública.' });
+          return;
+        }
+        const product = payload.product;
+        if (!product || typeof product !== 'object' || Array.isArray(product)) {
+          throw new Error('invalid-food-catalog-response');
+        }
+        const name = product?.product_name_pt?.trim() || product?.product_name?.trim();
+        if (!name) {
+          sendJson(response, 404, { error: 'Produto não encontrado na base pública.' });
+          return;
+        }
+        if (product.nutriments !== undefined && product.nutriments !== null &&
+            (typeof product.nutriments !== 'object' || Array.isArray(product.nutriments))) {
+          throw new Error('invalid-food-catalog-response');
+        }
+        const nutrients = product.nutriments ?? {};
+        const per100 = {};
+        for (const [key, field] of Object.entries({
+          kcal: 'energy-kcal_100g', carbs: 'carbohydrates_100g', protein: 'proteins_100g', fat: 'fat_100g',
+        })) {
+          const value = nutrients[field];
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0) per100[key] = value;
+        }
+        sendJson(response, 200, { barcode, name, per100 });
+      } catch {
+        sendJson(response, 502, { error: 'A consulta à base de alimentos está indisponível. Tente novamente.' });
+      }
+      return;
+    }
+
     if (['GET', 'PUT'].includes(method) && url.pathname === '/api/state') {
       if (!user) {
         sendJson(response, 401, { error: 'Entre na sua conta para acessar seus dados.' });

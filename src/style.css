@@ -211,6 +211,8 @@ details p { margin-block-start: .45rem; }
 
 .food-options { display: grid; gap: .35rem; list-style: none; padding: 0; }
 .food-options .button { width: 100%; justify-content: flex-start; text-align: left; }
+.favorite-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
+.favorite-option .button { overflow-wrap: anywhere; }
 .manual-food > summary { cursor: pointer; padding-block: .45rem; }
 .manual-food .fields { margin-block: .5rem; }
 
