@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarcodeFormat, BrowserMultiFormatReader } from '@zxing/browser';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import type { IScannerControls } from '@zxing/browser';
 
 interface BarcodeReaderProps {
@@ -9,15 +10,24 @@ interface BarcodeReaderProps {
 
 const supportedBarcodes = /^(?:\d{8}|\d{12,13})$/;
 
+function createReader() {
+  return new BrowserMultiFormatReader(new Map<DecodeHintType, unknown>([
+    [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_8, BarcodeFormat.EAN_13, BarcodeFormat.UPC_A]],
+    [DecodeHintType.TRY_HARDER, true],
+  ]));
+}
+
 export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
   const video = useRef<HTMLVideoElement>(null);
   const controls = useRef<IScannerControls | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const stopped = useRef(false);
+  const photoRequest = useRef(0);
   const onReadRef = useRef(onRead);
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState('');
   const [manualError, setManualError] = useState('');
+  const [photoStatus, setPhotoStatus] = useState('');
 
   useEffect(() => { onReadRef.current = onRead; }, [onRead]);
 
@@ -33,9 +43,6 @@ export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
   useEffect(() => {
     stopped.current = false;
     let disposed = false;
-    const reader = new BrowserMultiFormatReader();
-    reader.possibleFormats = [BarcodeFormat.EAN_8, BarcodeFormat.EAN_13, BarcodeFormat.UPC_A];
-
     async function startCamera() {
       if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
         setCameraError('A câmera exige uma conexão segura (HTTPS). Digite o código abaixo.');
@@ -44,14 +51,14 @@ export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
 
       try {
         const media = await navigator.mediaDevices.getUserMedia({
-          audio: false, video: { facingMode: { ideal: 'environment' } },
+          audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         });
         if (disposed || stopped.current || !video.current) {
           media.getTracks().forEach((track) => track.stop());
           return;
         }
         stream.current = media;
-        const scanner = await reader.decodeFromStream(
+        const scanner = await createReader().decodeFromStream(
           media,
           video.current,
           (result) => {
@@ -79,6 +86,7 @@ export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
     void startCamera();
     return () => {
       disposed = true;
+      photoRequest.current++;
       stopCamera();
     };
   }, []);
@@ -94,6 +102,25 @@ export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
     onReadRef.current(barcode);
   }
 
+  async function readPhoto(file: File) {
+    const request = ++photoRequest.current;
+    stopCamera();
+    setPhotoStatus('Lendo a foto…');
+    const url = URL.createObjectURL(file);
+    try {
+      const barcode = (await createReader().decodeFromImageUrl(url)).getText();
+      if (photoRequest.current !== request) return;
+      if (!supportedBarcodes.test(barcode)) throw new Error('Unsupported barcode');
+      onReadRef.current(barcode);
+    } catch {
+      if (photoRequest.current === request) {
+        setPhotoStatus('Não encontrei um código na foto. Tente outra foto com todas as barras visíveis ou digite o número.');
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   return (
     <section className="stack" aria-label="Leitor de código de barras">
       <video
@@ -102,9 +129,18 @@ export default function BarcodeReader({ onRead, onClose }: BarcodeReaderProps) {
         muted
         playsInline
         aria-label="Prévia da câmera para leitura do código de barras"
-        style={{ display: cameraError ? 'none' : 'block', width: '100%', maxHeight: '48svh', objectFit: 'cover', borderRadius: '.7rem', background: '#111' }}
+        style={{ display: cameraError || photoStatus ? 'none' : 'block', width: '100%', maxHeight: '48svh', objectFit: 'contain', borderRadius: '.7rem', background: '#111' }}
       />
       {cameraError && <p className="muted" role="status">{cameraError}</p>}
+      <label>
+        Ler pela foto
+        <input type="file" accept="image/*" onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void readPhoto(file);
+        }} />
+      </label>
+      {photoStatus && <p className="muted" role="status">{photoStatus}</p>}
       <label>
         Digitar código
         <input
