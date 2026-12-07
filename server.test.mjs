@@ -105,79 +105,139 @@ test('does not invent nutrition values when the AI service is unavailable', asyn
   });
 });
 
-test('looks up a barcode in Open Food Facts and preserves incomplete and zero nutrition values', async () => {
-  await withServer(async (origin) => {
-    const register = await fetch(`${origin}/api/register`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
-      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+test('analyses a JPEG label with Gemini and returns only available zero-based per-100 nutrients', async () => {
+  const previous = {
+    key: process.env.GEMINI_API_KEY,
+    model: process.env.GEMINI_MODEL,
+  };
+  process.env.GEMINI_API_KEY = 'gemini-test-key';
+  process.env.GEMINI_MODEL = 'gemini-label-test';
+  try {
+    await withServer(async (origin) => {
+      const register = await fetch(`${origin}/api/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ email: 'label@example.com', password: 'a-strong-password' }),
+      });
+      const cookie = register.headers.get('set-cookie').split(';')[0];
+      const response = await fetch(`${origin}/api/food-label`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin, cookie },
+        body: JSON.stringify({ image: '/9j/AA==' }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { name: 'Macarrão instantâneo', per100: { kcal: 81, carbs: 11, protein: 1.8 } });
+    }, {
+      fetchImpl: async (url, options) => {
+        assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-label-test:generateContent');
+        assert.equal(options.headers['x-goog-api-key'], 'gemini-test-key');
+        assert.equal(options.headers['content-type'], 'application/json');
+        assert.equal(options.signal.aborted, false);
+        const request = JSON.parse(options.body);
+        assert.equal(request.generationConfig.responseMimeType, 'application/json');
+        assert.deepEqual(request.contents[0].parts[1].inlineData, { mimeType: 'image/jpeg', data: '/9j/AA==' });
+        assert.match(request.contents[0].parts[0].text, /sem estimar nem inventar/);
+        assert.match(request.contents[0].parts[0].text, /produto como vendido/);
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({
+            name: 'Macarrão instantâneo', per100: { kcal: 81, carbs: 11, protein: 1.8, fat: null },
+          }) }] } }],
+        });
+      },
     });
-    const cookie = register.headers.get('set-cookie').split(';')[0];
-    const response = await fetch(`${origin}/api/food-products/00123456`, { headers: { cookie } });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {
-      barcode: '00123456', name: 'Aveia', per100: { kcal: 0, carbs: 26.5 },
-    });
-  }, {
-    fetchImpl: async (url, options) => {
-      assert.equal(url, 'https://world.openfoodfacts.org/api/v2/product/00123456.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments');
-      assert.match(options.headers['user-agent'], /RyansGym/);
-      return new Response(JSON.stringify({
-        status: 1,
-        product: {
-          code: '00123456', product_name: 'Oats', product_name_pt: 'Aveia',
-          nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: 26.5, proteins_100g: null },
-        },
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    },
-  });
+  } finally {
+    if (previous.key === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previous.key;
+    if (previous.model === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = previous.model;
+  }
 });
 
-test('validates barcode input and requires an authenticated session for product lookup', async () => {
-  await withServer(async (origin) => {
-    const anonymous = await fetch(`${origin}/api/food-products/12345678`);
-    assert.equal(anonymous.status, 401);
-    const register = await fetch(`${origin}/api/register`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
-      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+test('requires an account, a configured Gemini key, and a bounded JPEG payload', async () => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    await withServer(async (origin) => {
+      const anonymous = await fetch(`${origin}/api/food-label`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ image: '/9j/AA==' }),
+      });
+      assert.equal(anonymous.status, 401);
+      const register = await fetch(`${origin}/api/register`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ email: 'label@example.com', password: 'a-strong-password' }),
+      });
+      const cookie = register.headers.get('set-cookie').split(';')[0];
+      const unconfigured = await fetch(`${origin}/api/food-label`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin, cookie },
+        body: JSON.stringify({ image: '/9j/AA==' }),
+      });
+      assert.equal(unconfigured.status, 503);
     });
-    const cookie = register.headers.get('set-cookie').split(';')[0];
-    const invalid = await fetch(`${origin}/api/food-products/1234`, { headers: { cookie } });
-    assert.equal(invalid.status, 400);
-  });
+  } finally {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  }
 });
 
-test('distinguishes products missing from the catalog, upstream failures, and malformed payloads', async () => {
-  await withServer(async (origin) => {
-    const register = await fetch(`${origin}/api/register`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
-      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+test('rejects invalid and oversized images before calling Gemini', async () => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'gemini-test-key';
+  try {
+    await withServer(async (origin) => {
+      const register = await fetch(`${origin}/api/register`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ email: 'label@example.com', password: 'a-strong-password' }),
+      });
+      const cookie = register.headers.get('set-cookie').split(';')[0];
+      for (const image of ['invalid', 'aGVsbG8=']) {
+        const response = await fetch(`${origin}/api/food-label`, {
+          method: 'POST', headers: { 'content-type': 'application/json', origin, cookie },
+          body: JSON.stringify({ image }),
+        });
+        assert.equal(response.status, 400);
+      }
+    }, { fetchImpl: async () => { throw new Error('Gemini must not be called'); } });
+  } finally {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  }
+});
+
+test('reports an unreadable label and rejects malformed Gemini responses', async () => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'gemini-test-key';
+  try {
+    let calls = 0;
+    await withServer(async (origin) => {
+      const register = await fetch(`${origin}/api/register`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ email: 'label@example.com', password: 'a-strong-password' }),
+      });
+      const cookie = register.headers.get('set-cookie').split(';')[0];
+      const sendPhoto = () => fetch(`${origin}/api/food-label`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin, cookie },
+        body: JSON.stringify({ image: '/9j/AA==' }),
+      });
+      const unreadable = await sendPhoto();
+      assert.equal(unreadable.status, 422);
+      const malformed = await sendPhoto();
+      assert.equal(malformed.status, 502);
+      const unavailable = await sendPhoto();
+      assert.equal(unavailable.status, 502);
+    }, {
+      fetchImpl: async (_url, options) => {
+        if (options.signal.aborted) throw new Error('request timed out');
+        calls++;
+        if (calls === 1) return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ name: '', per100: {} }) }] } }] });
+        if (calls === 2) return Response.json({ candidates: [{ content: { parts: [{ text: '{' }] } }] });
+        throw new Error('Gemini unavailable');
+      },
     });
-    const cookie = register.headers.get('set-cookie').split(';')[0];
-    const missing = await fetch(`${origin}/api/food-products/12345678`, { headers: { cookie } });
-    assert.equal(missing.status, 404);
-    const upstreamMissing = await fetch(`${origin}/api/food-products/12345679`, { headers: { cookie } });
-    assert.equal(upstreamMissing.status, 404);
-    const unavailable = await fetch(`${origin}/api/food-products/12345680`, { headers: { cookie } });
-    assert.equal(unavailable.status, 502);
-    const malformed = await fetch(`${origin}/api/food-products/12345681`, { headers: { cookie } });
-    assert.equal(malformed.status, 502);
-  }, {
-    fetchImpl: async (url) => {
-      if (url.endsWith('12345678.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
-        return new Response(JSON.stringify({ status: 0 }), { status: 200 });
-      }
-      if (url.endsWith('12345679.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
-        return new Response('Not found', { status: 404 });
-      }
-      if (url.endsWith('12345681.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cnutriments')) {
-        return new Response(JSON.stringify({ unexpected: true }), { status: 200 });
-      }
-      throw new Error('The catalog request timed out');
-    },
-  });
+  } finally {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  }
 });
 
 test('returns provider nutrition totals for the requested gram amount', async () => {

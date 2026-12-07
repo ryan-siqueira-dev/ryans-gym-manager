@@ -33,11 +33,11 @@ Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha t
 
 Busque o alimento na tabela brasileira e selecione o preparo correspondente. A composição da porção é calculada a partir dos valores por 100 g, com a fonte indicada no formulário. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
 
-Para alimentos embalados, toque em **Ler código de barras** no registro da refeição. Com HTTPS no iPhone, o app pode usar a câmera traseira. **Digitar código** também funciona no acesso local por HTTP. A consulta envia apenas o código ao Open Food Facts. Confira os valores encontrados e complete os campos em branco pelo rótulo.
+Para alimentos embalados, toque em **Analisar foto da embalagem** no registro da refeição. Tire uma foto nítida com o nome do produto e a tabela nutricional ou selecione uma da galeria. A foto é enviada ao Gemini. Confira os campos extraídos e preencha pelo rótulo os dados que ficaram em branco.
 
-Use **Favoritar alimento** para guardar o alimento e a porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
+Use **Salvar produto nos favoritos** para cadastrar o produto analisado e sua porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
 
-Se a base pública não tiver o produto, use **Cadastrar pelo rótulo** e favorite o alimento. Na próxima leitura ou digitação do mesmo código, o app preenche os dados do seu favorito.
+Configure `GEMINI_API_KEY` no ambiente do servidor ou em um arquivo `.env` na pasta do projeto para o Docker Compose. A chave fica no servidor. Use `GEMINI_MODEL` para selecionar outro modelo Gemini compatível com imagens e saída JSON.
 
 Se desejar usar a estimativa por IA, configure a variável de ambiente `AI_API_KEY` no servidor para habilitar **Estimar com IA**. A chave fica no servidor. O alimento e as gramas informados são enviados ao provedor para sugerir os valores da porção. Você revisa esses valores antes de registrar a refeição.
 
