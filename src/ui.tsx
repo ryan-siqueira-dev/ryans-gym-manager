@@ -16,6 +16,8 @@ const shapes: Record<string, ReactNode> = {
   logout: <path d="M11 4H5v16h6m-2-8h12m-4-4 4 4-4 4"/>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
   refresh: <path d="M20 10a8 8 0 1 0-1.6 6.9M20 4v6h-6"/>,
+  sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></>,
+  moon: <path d="M20.8 13.1A8.5 8.5 0 0 1 10.9 3.2 8.5 8.5 0 1 0 20.8 13.1Z"/>,
   spinner: <path d="M20 12a8 8 0 1 1-8-8"/>,
 };
 

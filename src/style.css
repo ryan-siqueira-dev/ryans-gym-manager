@@ -112,9 +112,7 @@ svg { flex: none; }
 .button-ghost:hover, .app-nav button:hover { background: var(--tint); }
 .header-actions { display: flex; flex: none; align-items: center; gap: .25rem; }
 .header-actions .button { min-width: 44px; white-space: nowrap; }
-.theme-picker { display: flex; flex: none; align-items: center; gap: .4rem; }
-.theme-picker > span { color: var(--muted); font-size: .78rem; font-weight: 600; }
-.theme-picker select { width: auto; min-width: 6rem; min-height: 44px; padding: .45rem 1.7rem .45rem .55rem; font-size: .82rem; }
+.theme-toggle { width: 44px; min-width: 44px; padding: 0; }
 @media (max-width: 519px) {
   .app-header {
     flex-wrap: wrap;
@@ -123,7 +121,6 @@ svg { flex: none; }
   }
   .header-actions { margin-inline-start: auto; }
   .header-actions .button { padding-inline: .35rem; gap: .3rem; }
-  .header-actions .theme-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .header-actions .button span { display: none; }
 }
 .button-primary:hover { background: var(--tint-hover); color: var(--accent-hover); }
@@ -177,7 +174,8 @@ details p { margin-block-start: .45rem; }
 .auth-intro h1 { margin-top: 2.2rem; color: #fffafa; }
 .auth-intro p { margin-top: 1rem; color: #fcf0f2; }
 .auth-form { align-self: center; }
-.auth-form h2, .auth-form .theme-picker { margin-bottom: 1rem; }
+.auth-form h2 { margin-bottom: 1rem; }
+.auth-form > .theme-toggle { margin-bottom: 1rem; }
 .auth-form > .button { margin-top: .65rem; width: 100%; }
 .loading { padding: 1.25rem; }
 .loading p { margin-block: 1rem; }

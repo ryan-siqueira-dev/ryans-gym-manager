@@ -27,17 +27,19 @@ function Brand() {
 
 type ThemePreference = 'system' | 'light' | 'dark';
 
-function useThemePicker() {
+function useThemeToggle() {
   const [preference, setPreference] = useState<ThemePreference>(() => {
     const saved = document.documentElement.dataset.themePreference;
     return saved === 'light' || saved === 'dark' ? saved : 'system';
   });
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
 
   useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: dark)');
     function applyTheme() {
       const theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
       document.documentElement.dataset.theme = theme;
+      setDark(theme === 'dark');
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content',
         theme === 'dark' ? '#171719' : '#f3f3f4');
     }
@@ -48,7 +50,8 @@ function useThemePicker() {
     }
   }, [preference]);
 
-  function chooseTheme(next: ThemePreference) {
+  function toggleTheme() {
+    const next: ThemePreference = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     setPreference(next);
     try {
       localStorage.setItem('ryansgym-theme', next);
@@ -57,14 +60,11 @@ function useThemePicker() {
     }
   }
 
-  return <label className="theme-picker">
-    <span>Tema</span>
-    <select value={preference} onChange={(event) => chooseTheme(event.currentTarget.value as ThemePreference)}>
-      <option value="system">Sistema</option>
-      <option value="light">Claro</option>
-      <option value="dark">Escuro</option>
-    </select>
-  </label>;
+  return <button type="button" className="button button-ghost theme-toggle"
+    aria-label={dark ? 'Ativar tema claro' : 'Ativar tema escuro'}
+    title={dark ? 'Ativar tema claro' : 'Ativar tema escuro'} onClick={toggleTheme}>
+    <Icon name={dark ? 'sun' : 'moon'} size={20} />
+  </button>;
 }
 
 function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) => Promise<void>; themePicker: ReactNode }) {
@@ -87,7 +87,7 @@ function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) 
 }
 
 function App() {
-  const themePicker = useThemePicker();
+  const themeToggle = useThemeToggle();
   const [user, setUser] = useState<User | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: null, revision: 0 });
   const [tab, setTab] = useState<Tab>('workout');
@@ -164,14 +164,14 @@ function App() {
 
   if (phase !== 'ready') return <main className="loading"><Brand />{phase === 'loading' ?
     <p role="status">Carregando…</p> : <><p role="alert">{error}</p><button className="button button-primary" onClick={() => location.reload()}>Tentar novamente</button></>}</main>;
-  if (!user) return <Auth onAuthenticated={authenticate} themePicker={themePicker} />;
+  if (!user) return <Auth onAuthenticated={authenticate} themePicker={themeToggle} />;
 
   const Screen = tabs.find((entry) => entry.key === tab)!.Screen;
   return <div className="app-shell">
     <header className="app-header">
       <Brand />
       <div className="header-actions">
-        {themePicker}
+        {themeToggle}
         <button type="button" className="button button-ghost" aria-label="Atualizar" onClick={() => window.location.reload()}>
           <Icon name="refresh" size={18} /><span>Atualizar</span>
         </button>
