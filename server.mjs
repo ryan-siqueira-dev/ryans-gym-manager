@@ -8,7 +8,6 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { searchUsdaFoods } from './usda-food.mjs';
-import { lookupBarcode } from './off-food.mjs';
 
 const scrypt = promisify(scryptCallback);
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -226,31 +225,24 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
       return;
     }
 
-    if (method === 'GET' && ['/api/foods/search', '/api/foods/barcode'].includes(url.pathname)) {
+    if (method === 'GET' && url.pathname === '/api/foods/search') {
       if (!user) {
         sendJson(response, 401, { error: 'Entre na sua conta para consultar alimentos.' });
         return;
       }
 
-      const search = url.pathname === '/api/foods/search';
-      const value = url.searchParams.get(search ? 'q' : 'code')?.trim() ?? '';
-      if (search ? value.length < 2 || value.length > 120 : !/^(?:[0-9]{8}|[0-9]{12,14})$/.test(value)) {
-        sendJson(response, 400, { error: search ? 'Informe um nome de 2 a 120 caracteres.' : 'Informe um código de barras de 8, 12, 13 ou 14 dígitos.' });
+      const query = url.searchParams.get('q')?.trim() ?? '';
+      if (query.length < 2 || query.length > 120) {
+        sendJson(response, 400, { error: 'Informe um nome de 2 a 120 caracteres.' });
         return;
       }
-      if (search && !usdaApiKey) {
+      if (!usdaApiKey?.trim()) {
         sendJson(response, 503, { error: 'A busca do USDA precisa ser configurada no servidor.' });
         return;
       }
 
       try {
-        if (search) {
-          sendJson(response, 200, await searchUsdaFoods(value, usdaApiKey, fetchImpl));
-        } else {
-          const product = await lookupBarcode(value, fetchImpl);
-          if (product) sendJson(response, 200, product);
-          else sendJson(response, 404, { error: 'Produto sem dados nutricionais completos no Open Food Facts. Use os valores do rótulo.' });
-        }
+        sendJson(response, 200, await searchUsdaFoods(query, usdaApiKey, fetchImpl));
       } catch {
         sendJson(response, 502, { error: 'O catálogo está indisponível no momento. Tente novamente ou informe os valores manualmente.' });
       }

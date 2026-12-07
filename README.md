@@ -65,4 +65,4 @@ A dieta também aceita planos com `calorias_diarias_kcal` e `macronutrientes_dia
 
 Configure `USDA_API_KEY` no servidor ou no `.env` do Docker Compose. A chave gratuita pode ser solicitada na [página da API do USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup/). Em Dieta, digite o alimento e selecione **Buscar no USDA**. A busca traduz termos comuns em português e aceita buscas em inglês.
 
-Para produtos de marca, use **Consultar código de barras**. A consulta ao [Open Food Facts](https://openfoodfacts.github.io/openfoodfacts-server/api/) funciona sem chave e aceita código digitado ou lido de uma foto. Se o produto estiver sem dados nutricionais completos, use o rótulo para preencher os valores.
+Para produtos de marca, use **Analisar foto da embalagem** e envie uma foto nítida do nome do produto e da tabela nutricional para leitura com Gemini.

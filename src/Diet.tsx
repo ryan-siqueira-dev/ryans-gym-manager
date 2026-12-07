@@ -6,7 +6,7 @@ import { api } from './api';
 import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
-import { BarcodeLookup, UsdaSearch, type BarcodeProduct } from './FoodLookup';
+import { UsdaSearch } from './FoodLookup';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -226,7 +226,6 @@ function MealEditor({ meal, today, state, save, close }: {
   const requestIds = useRef(new Map<string, number>());
   const alive = useRef(true);
   const [error, setError] = useState('');
-  const [barcodeFor, setBarcodeFor] = useState<string>();
   const [photoFor, setPhotoFor] = useState<string>();
   const [favoritesFor, setFavoritesFor] = useState<string>();
   const [savingFavorite, setSavingFavorite] = useState(false);
@@ -289,22 +288,6 @@ function MealEditor({ meal, today, state, save, close }: {
   function selectCatalogFood(id: string, entry: CatalogFood) {
     invalidate(id);
     setFoods((current) => current.map((food) => food.id === id ? applyCatalogFood(food, entry) : food));
-  }
-
-  function applyBarcode(id: string, product: BarcodeProduct) {
-    invalidate(id);
-    setBarcodeFor(undefined);
-    setFoods((current) => current.map((food) => food.id === id ? {
-      ...food,
-      ...product,
-      source: 'open-food-facts',
-      grams: food.grams.trim() || '100',
-      catalogId: undefined,
-      fromPhoto: undefined,
-      ...portionFields(product.per100, number(food.grams.trim() || '100')),
-      needsReview: false,
-      status: '',
-    } : food));
   }
 
   async function analyzePhoto(id: string, image: string) {
@@ -397,7 +380,6 @@ function MealEditor({ meal, today, state, save, close }: {
   function removeFood(id: string) {
     invalidate(id);
     if (photoFor === id) setPhotoFor(undefined);
-    if (barcodeFor === id) setBarcodeFor(undefined);
     if (favoritesFor === id) setFavoritesFor(undefined);
     setFoods((current) => current.filter((food) => food.id !== id));
   }
@@ -459,21 +441,13 @@ function MealEditor({ meal, today, state, save, close }: {
                 <div className="row">
                   <button type="button" className="button button-secondary" aria-expanded={photoFor === food.id} onClick={() => {
                     setFavoritesFor(undefined);
-                    setBarcodeFor(undefined);
                     setPhotoFor(photoFor === food.id ? undefined : food.id);
                   }}>Analisar foto da embalagem</button>
                   <button type="button" className="button button-secondary" aria-expanded={favoritesFor === food.id} onClick={() => {
                     setPhotoFor(undefined);
-                    setBarcodeFor(undefined);
                     setFavoritesFor(favoritesFor === food.id ? undefined : food.id);
                   }}>Favoritos</button>
-                  <button type="button" className="button button-secondary" aria-expanded={barcodeFor === food.id} onClick={() => {
-                    setPhotoFor(undefined);
-                    setFavoritesFor(undefined);
-                    setBarcodeFor(barcodeFor === food.id ? undefined : food.id);
-                  }}>Consultar código de barras</button>
                 </div>
-                {barcodeFor === food.id && <BarcodeLookup key={food.name} onSelect={(product) => applyBarcode(food.id, product)} />}
                 {photoFor === food.id && <FoodLabelPhoto onPhoto={(image) => void analyzePhoto(food.id, image)} disabled={food.status === analyzingPhoto} />}
                 {favoritesFor === food.id && (favorites.length ? <ul className="food-options" aria-label="Alimentos favoritos">
                   {favorites.map((favorite) => <li key={favoriteFoodKey(favorite)} className="favorite-option">
@@ -483,7 +457,7 @@ function MealEditor({ meal, today, state, save, close }: {
                     )}>Remover</button>
                   </li>)}
                 </ul> : <p className="muted">Você ainda não tem alimentos favoritos.</p>)}
-                {searchCatalog && barcodeFor !== food.id && photoFor !== food.id && favoritesFor !== food.id &&
+                {searchCatalog && photoFor !== food.id && favoritesFor !== food.id &&
                   <UsdaSearch key={food.name} query={food.name.trim()} onSelect={(entry) => selectCatalogFood(food.id, entry)} />}
                 {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name}</button></li>)}

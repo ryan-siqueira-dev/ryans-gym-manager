@@ -298,10 +298,10 @@ test('serves the built React client and stylesheet', async () => {
   });
 });
 
-test('catalog routes require a session and validate input before contacting providers', async () => {
+test('requires a session for USDA search and keeps barcode lookup unavailable', async () => {
   await withServer(async (origin) => {
     assert.equal((await fetch(origin + '/api/foods/search?q=arroz')).status, 401);
-    assert.equal((await fetch(origin + '/api/foods/barcode?code=7891234567890')).status, 401);
+    assert.equal((await fetch(origin + '/api/foods/barcode?code=7891234567890')).status, 404);
     const register = await fetch(origin + '/api/register', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin },
@@ -311,7 +311,7 @@ test('catalog routes require a session and validate input before contacting prov
     const options = { headers: { cookie } };
     assert.equal((await fetch(origin + '/api/foods/search?q=a', options)).status, 400);
     assert.equal((await fetch(origin + '/api/foods/search?q=arroz', options)).status, 503);
-    assert.equal((await fetch(origin + '/api/foods/barcode?code=invalid', options)).status, 400);
+    assert.equal((await fetch(origin + '/api/foods/barcode?code=invalid', options)).status, 404);
     assert.equal((await fetch(origin + '/api/foods/barcode?code=7891234567890', options)).status, 404);
-  }, { usdaApiKey: '', fetchImpl: async () => new Response(JSON.stringify({ status: 0 }), { status: 404 }) });
+  }, { usdaApiKey: '', fetchImpl: () => assert.fail('No upstream provider should be called') });
 });
