@@ -6,6 +6,7 @@ import { api } from './api';
 import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
+import { BarcodeLookup, UsdaSearch, type BarcodeProduct } from './FoodLookup';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -16,6 +17,8 @@ interface FoodDraft {
   catalogId?: string;
   barcode?: string;
   fromPhoto?: boolean;
+  sourceUrl?: string;
+  source?: Food['source'];
   per100?: Partial<MacroValues>;
   kcal: string;
   carbs: string;
@@ -141,7 +144,10 @@ function toDraft(food?: Food): FoodDraft {
     grams: food ? String(food.grams) : '',
     catalogId: food?.catalogId,
     barcode: food?.barcode,
-    per100: food?.barcode ? foodPer100(food) : undefined,
+    source: food?.source,
+    sourceUrl: food?.catalogId?.match(/^usda:[0-9]+$/) ? `https://fdc.nal.usda.gov/food-details/${food.catalogId.slice(5)}/nutrients`
+      : food?.source === 'open-food-facts' && food.barcode?.match(/^(?:[0-9]{8}|[0-9]{12,14})$/) ? `https://world.openfoodfacts.org/product/${food.barcode}` : undefined,
+    per100: food?.per100 ?? (food && (food.barcode || food.catalogId?.startsWith('usda:')) ? foodPer100(food) : undefined),
     kcal: food ? String(food.kcal) : '',
     carbs: food ? String(food.carbs) : '',
     protein: food ? String(food.protein) : '',
@@ -168,10 +174,14 @@ function toFood(draft: FoodDraft): Food {
     protein: draft.protein,
     fat: draft.fat,
   });
+  const per100 = draft.per100;
   return {
     name: draft.name.trim(), grams, ...macros,
+    ...(per100?.kcal !== undefined && per100.carbs !== undefined && per100.protein !== undefined && per100.fat !== undefined
+      ? { per100: { kcal: per100.kcal, carbs: per100.carbs, protein: per100.protein, fat: per100.fat } } : {}),
     ...(draft.catalogId ? { catalogId: draft.catalogId } : {}),
     ...(draft.barcode ? { barcode: draft.barcode } : {}),
+    ...(draft.source ? { source: draft.source } : {}),
   };
 }
 
@@ -194,7 +204,9 @@ function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
     catalogId: entry.id,
     barcode: undefined,
     fromPhoto: undefined,
-    per100: undefined,
+    sourceUrl: entry.sourceUrl,
+    source: undefined,
+    per100: entry.id.startsWith('usda:') ? entry.per100 : undefined,
     ...(portion ? valuesFromGoal(portion) : emptyMacros),
     needsReview: false,
     status: '',
@@ -214,6 +226,7 @@ function MealEditor({ meal, today, state, save, close }: {
   const requestIds = useRef(new Map<string, number>());
   const alive = useRef(true);
   const [error, setError] = useState('');
+  const [barcodeFor, setBarcodeFor] = useState<string>();
   const [photoFor, setPhotoFor] = useState<string>();
   const [favoritesFor, setFavoritesFor] = useState<string>();
   const [savingFavorite, setSavingFavorite] = useState(false);
@@ -248,6 +261,8 @@ function MealEditor({ meal, today, state, save, close }: {
           [key]: value,
           catalogId: undefined,
           barcode: key === 'name' ? undefined : food.barcode,
+          sourceUrl: undefined,
+          source: undefined,
           per100: undefined,
           status: priorStatus,
           ...(hadNutrition ? {
@@ -258,7 +273,7 @@ function MealEditor({ meal, today, state, save, close }: {
         };
       }
       if (key === 'kcal' || key === 'carbs' || key === 'protein' || key === 'fat') {
-        const next = { ...food, [key]: value };
+        const next = { ...food, [key]: value, source: undefined, sourceUrl: undefined };
         if (food.per100) {
           const grams = number(food.grams);
           const amount = value.trim() ? number(value) : NaN;
@@ -276,6 +291,22 @@ function MealEditor({ meal, today, state, save, close }: {
     setFoods((current) => current.map((food) => food.id === id ? applyCatalogFood(food, entry) : food));
   }
 
+  function applyBarcode(id: string, product: BarcodeProduct) {
+    invalidate(id);
+    setBarcodeFor(undefined);
+    setFoods((current) => current.map((food) => food.id === id ? {
+      ...food,
+      ...product,
+      source: 'open-food-facts',
+      grams: food.grams.trim() || '100',
+      catalogId: undefined,
+      fromPhoto: undefined,
+      ...portionFields(product.per100, number(food.grams.trim() || '100')),
+      needsReview: false,
+      status: '',
+    } : food));
+  }
+
   async function analyzePhoto(id: string, image: string) {
     invalidate(id);
     const requestId = requestIds.current.get(id);
@@ -291,6 +322,8 @@ function MealEditor({ meal, today, state, save, close }: {
         catalogId: undefined,
         barcode: undefined,
         fromPhoto: true,
+        sourceUrl: undefined,
+        source: undefined,
         per100: product.per100,
         ...portionFields(product.per100, number(food.grams.trim() || '100')),
         needsReview: false,
@@ -308,7 +341,7 @@ function MealEditor({ meal, today, state, save, close }: {
     setFoods((current) => current.map((food) => food.id === id ? {
       ...toDraft(favorite),
       id,
-      per100: foodPer100(favorite),
+      per100: favorite.per100 ?? foodPer100(favorite),
     } : food));
   }
 
@@ -343,6 +376,8 @@ function MealEditor({ meal, today, state, save, close }: {
       setFoods((current) => current.map((item) => item.id === food.id ? {
         ...item,
         name: result.name || item.name,
+        source: undefined,
+        sourceUrl: undefined,
         per100: undefined,
         kcal: String(result.kcal),
         carbs: String(result.carbs),
@@ -362,6 +397,7 @@ function MealEditor({ meal, today, state, save, close }: {
   function removeFood(id: string) {
     invalidate(id);
     if (photoFor === id) setPhotoFor(undefined);
+    if (barcodeFor === id) setBarcodeFor(undefined);
     if (favoritesFor === id) setFavoritesFor(undefined);
     setFoods((current) => current.filter((food) => food.id !== id));
   }
@@ -423,13 +459,21 @@ function MealEditor({ meal, today, state, save, close }: {
                 <div className="row">
                   <button type="button" className="button button-secondary" aria-expanded={photoFor === food.id} onClick={() => {
                     setFavoritesFor(undefined);
+                    setBarcodeFor(undefined);
                     setPhotoFor(photoFor === food.id ? undefined : food.id);
                   }}>Analisar foto da embalagem</button>
                   <button type="button" className="button button-secondary" aria-expanded={favoritesFor === food.id} onClick={() => {
                     setPhotoFor(undefined);
+                    setBarcodeFor(undefined);
                     setFavoritesFor(favoritesFor === food.id ? undefined : food.id);
                   }}>Favoritos</button>
+                  <button type="button" className="button button-secondary" aria-expanded={barcodeFor === food.id} onClick={() => {
+                    setPhotoFor(undefined);
+                    setFavoritesFor(undefined);
+                    setBarcodeFor(barcodeFor === food.id ? undefined : food.id);
+                  }}>Consultar código de barras</button>
                 </div>
+                {barcodeFor === food.id && <BarcodeLookup key={food.name} onSelect={(product) => applyBarcode(food.id, product)} />}
                 {photoFor === food.id && <FoodLabelPhoto onPhoto={(image) => void analyzePhoto(food.id, image)} disabled={food.status === analyzingPhoto} />}
                 {favoritesFor === food.id && (favorites.length ? <ul className="food-options" aria-label="Alimentos favoritos">
                   {favorites.map((favorite) => <li key={favoriteFoodKey(favorite)} className="favorite-option">
@@ -439,14 +483,17 @@ function MealEditor({ meal, today, state, save, close }: {
                     )}>Remover</button>
                   </li>)}
                 </ul> : <p className="muted">Você ainda não tem alimentos favoritos.</p>)}
-                {searchCatalog && results.length === 0 && <small>Nenhum alimento encontrado na tabela. Use os valores do rótulo.</small>}
+                {searchCatalog && barcodeFor !== food.id && photoFor !== food.id && favoritesFor !== food.id &&
+                  <UsdaSearch key={food.name} query={food.name.trim()} onSelect={(entry) => selectCatalogFood(food.id, entry)} />}
                 {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name}</button></li>)}
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
                 {food.status && <p className="muted" role="status">{food.status}</p>}
-                {selected ? <>
-                  <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte da composição nutricional</a></small>
+                {(food.sourceUrl || selected) && <small><a href={food.sourceUrl || selected?.sourceUrl} target="_blank" rel="noreferrer">
+                  {food.barcode ? 'Fonte: Open Food Facts' : food.catalogId?.startsWith('usda:') ? 'Fonte: USDA FoodData Central' : 'Fonte da composição nutricional'}
+                </a></small>}
+                {food.catalogId && (selected || food.sourceUrl) ? <>
                   {food.kcal !== '' && <p className="muted" role="status">{macroFields.map(({ key, label, unit }) => `${label} ${display(Number(food[key]))} ${unit}`).join(' · ')}</p>}
                 </> : <>
                   <details className="manual-food" open={food.fromPhoto || undefined}>

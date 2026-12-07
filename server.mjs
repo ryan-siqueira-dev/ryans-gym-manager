@@ -7,6 +7,9 @@ import { mkdirSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { searchUsdaFoods } from './usda-food.mjs';
+import { lookupBarcode } from './off-food.mjs';
+
 const scrypt = promisify(scryptCallback);
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = resolve(ROOT, 'public');
@@ -125,7 +128,7 @@ async function serveStatic(request, response) {
   }
 }
 
-export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'), fetchImpl = fetch } = {}) {
+export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'), fetchImpl = fetch, usdaApiKey = process.env.USDA_API_KEY } = {}) {
   const db = createDatabase(dbPath);
   const server = createServer(async (request, response) => {
     response.setHeader('x-content-type-options', 'nosniff');
@@ -220,6 +223,37 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
         'set-cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${request.socket.encrypted ? '; Secure' : ''}`,
       });
       response.end();
+      return;
+    }
+
+    if (method === 'GET' && ['/api/foods/search', '/api/foods/barcode'].includes(url.pathname)) {
+      if (!user) {
+        sendJson(response, 401, { error: 'Entre na sua conta para consultar alimentos.' });
+        return;
+      }
+
+      const search = url.pathname === '/api/foods/search';
+      const value = url.searchParams.get(search ? 'q' : 'code')?.trim() ?? '';
+      if (search ? value.length < 2 || value.length > 120 : !/^(?:[0-9]{8}|[0-9]{12,14})$/.test(value)) {
+        sendJson(response, 400, { error: search ? 'Informe um nome de 2 a 120 caracteres.' : 'Informe um código de barras de 8, 12, 13 ou 14 dígitos.' });
+        return;
+      }
+      if (search && !usdaApiKey) {
+        sendJson(response, 503, { error: 'A busca do USDA precisa ser configurada no servidor.' });
+        return;
+      }
+
+      try {
+        if (search) {
+          sendJson(response, 200, await searchUsdaFoods(value, usdaApiKey, fetchImpl));
+        } else {
+          const product = await lookupBarcode(value, fetchImpl);
+          if (product) sendJson(response, 200, product);
+          else sendJson(response, 404, { error: 'Produto sem dados nutricionais completos no Open Food Facts. Use os valores do rótulo.' });
+        }
+      } catch {
+        sendJson(response, 502, { error: 'O catálogo está indisponível no momento. Tente novamente ou informe os valores manualmente.' });
+      }
       return;
     }
 
