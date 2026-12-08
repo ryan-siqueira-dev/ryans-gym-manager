@@ -7,11 +7,22 @@ const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '
 export function findFoods<T extends SearchableFood>(catalog: readonly T[], query: string): T[] {
   const words = normalize(query).match(/[a-z0-9]+/g);
   if (!words) return [];
-  const matches = catalog.filter(({ name, aliases = [] }) => {
-    const searchable = normalize([name, ...aliases].join(' '));
-    return words.every((word) => searchable.includes(word));
-  });
-  return matches.slice(0, 8);
+  const queryPhrase = words.join(' ');
+  const exact: T[] = [];
+  const wholeWords: T[] = [];
+  const partial: T[] = [];
+  for (const entry of catalog) {
+    const phrases = [entry.name, ...(entry.aliases ?? [])].map((label) => normalize(label).match(/[a-z0-9]+/g) ?? []);
+    const tokens = phrases.flat();
+    if (phrases.some((phrase) => phrase.join(' ') === queryPhrase)) {
+      exact.push(entry);
+    } else if (words.every((word) => tokens.includes(word))) {
+      wholeWords.push(entry);
+    } else if (words.every((word) => tokens.some((token) => token.includes(word)))) {
+      partial.push(entry);
+    }
+  }
+  return [...exact, ...wholeWords, ...partial].slice(0, 8);
 }
 
 export function scalePortion({ kcal, carbs, protein, fat }: MacroValues, grams: number): MacroValues {

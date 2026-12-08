@@ -1,20 +1,22 @@
 import type { MacroValues } from './types';
+import { tacoFoodCatalog } from './taco-food-data';
 
 export interface CatalogFood {
   id: string;
   name: string;
   aliases?: readonly string[];
   sourceUrl: string;
+  sourceName?: string;
   per100: MacroValues;
 }
 
 const tbca = 'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=';
 
 /**
- * Small local lookup subset. Nutrient values refer to 100 g of edible portion
- * and use TBCA total carbohydrate. Each item links to its original TBCA entry.
+ * Original TBCA entries with stable IDs used by saved meals and favorites.
+ * Values are per 100 g of edible portion and use TBCA total carbohydrate.
  */
-export const foodCatalog: readonly CatalogFood[] = [
+const tbcaFoodCatalog: readonly CatalogFood[] = [
   {
     id: 'BRC0018A',
     name: 'Arroz polido, cozido, sem óleo e sem sal',
@@ -128,3 +130,5 @@ export const foodCatalog: readonly CatalogFood[] = [
     per100: { kcal: 18, carbs: 3.82, protein: 1.04, fat: 0.17 },
   },
 ];
+
+export const foodCatalog: readonly CatalogFood[] = [...tbcaFoodCatalog, ...tacoFoodCatalog];

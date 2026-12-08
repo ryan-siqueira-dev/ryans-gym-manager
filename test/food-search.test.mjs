@@ -30,3 +30,27 @@ test('favorites update a matching food without duplicating it or changing the so
   assert.equal(favoriteFoodKey({ ...original, barcode: '012345678905' }), favoriteFoodKey({ ...updated, barcode: '0012345678905' }));
   assert.notEqual(favoriteFoodKey(original), favoriteFoodKey({ ...original, catalogId: 'beans' }));
 });
+
+test('ranks exact matches and complete words ahead of partial matches before limiting suggestions', () => {
+  const partials = Array.from({ length: 8 }, (_, index) => ({ name: `Feijãozinho ${index}` }));
+  const cooked = { name: 'Feijão preto, cozido' };
+  const exact = { name: 'Feijão' };
+  const alias = { name: 'Feijão carioca', aliases: ['feijão de caldo'] };
+  const catalog = [...partials, cooked, exact, alias];
+  assert.deepEqual(findFoods(catalog, 'feijao').slice(0, 3), [exact, cooked, alias]);
+  assert.equal(findFoods(catalog, 'feijão').length, 8);
+  assert.deepEqual(findFoods(catalog, 'feijao de caldo'), [alias]);
+});
+
+test('finds TACO foods by common names and scales the published cooked rice values', async () => {
+  const { tacoFoodCatalog } = await import('../src/taco-food-data.ts');
+  assert.equal(tacoFoodCatalog.length, 548);
+  assert.equal(new Set(tacoFoodCatalog.map(({ id }) => id)).size, tacoFoodCatalog.length);
+  const rice = findFoods(tacoFoodCatalog, 'arroz branco cozido')[0];
+  assert.equal(rice?.id, 'taco-3');
+  assert.equal(rice.sourceName, 'TACO');
+  assert.deepEqual(scalePortion(rice.per100, 150), { kcal: 192, carbs: 42.15, protein: 3.75, fat: 0.3 });
+  const beans = findFoods(tacoFoodCatalog, 'feijao preto cozido');
+  assert.equal(beans[0]?.id, 'taco-567');
+  assert.ok(!beans.some(({ id }) => id === 'taco-562'));
+});

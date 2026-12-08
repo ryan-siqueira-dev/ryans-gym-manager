@@ -31,7 +31,9 @@ Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha t
 
 ## Composição das refeições
 
-Busque o alimento na tabela brasileira e selecione o preparo correspondente. A composição da porção é calculada a partir dos valores por 100 g, com a fonte indicada no formulário. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
+Digite o nome do alimento e selecione o preparo correspondente. O catálogo local reúne dados da [TACO, 4ª edição (NEPA/Unicamp, 2011)](https://nepa.unicamp.br/tabela-brasileira-de-composicao-de-alimentos-4a-edicao/) e uma seleção da [TBCA](https://www.tbca.net.br/). A busca funciona sem IA e a porção é calculada a partir dos valores por 100 g. O formulário indica a fonte de cada alimento. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
+
+Para regenerar os dados da TACO, execute `python3 scripts/import-taco.py` na raiz do projeto. O script baixa a planilha oficial e inclui as entradas com valores numéricos de calorias, carboidratos, proteínas e lipídios.
 
 Para alimentos embalados, toque em **Analisar foto da embalagem** no registro da refeição. Tire uma foto nítida com o nome do produto e a tabela nutricional ou selecione uma da galeria. A foto é enviada ao Gemini. Confira os campos extraídos e preencha pelo rótulo os dados que ficaram em branco.
 

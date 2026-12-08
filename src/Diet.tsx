@@ -441,12 +441,12 @@ function MealEditor({ meal, today, state, save, close }: {
                 </ul> : <p className="muted">Você ainda não tem alimentos favoritos.</p>)}
                 {searchCatalog && results.length === 0 && <small>Nenhum alimento encontrado na tabela. Use os valores do rótulo.</small>}
                 {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
-                  {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name}</button></li>)}
+                  {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name} · {entry.sourceName ?? 'TBCA'}</button></li>)}
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
                 {food.status && <p className="muted" role="status">{food.status}</p>}
                 {selected ? <>
-                  <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte da composição nutricional</a></small>
+                  <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte: {selected.sourceName ?? 'TBCA'}</a></small>
                   {food.kcal !== '' && <p className="muted" role="status">{macroFields.map(({ key, label, unit }) => `${label} ${display(Number(food[key]))} ${unit}`).join(' · ')}</p>}
                 </> : <>
                   <details className="manual-food" open={food.fromPhoto || undefined}>
