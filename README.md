@@ -33,7 +33,9 @@ Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha t
 
 Busque o alimento na tabela brasileira e selecione o preparo correspondente. A composição da porção é calculada a partir dos valores por 100 g, com a fonte indicada no formulário. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
 
-Para alimentos embalados, toque em **Analisar foto da embalagem** no registro da refeição. Tire uma foto nítida com o nome do produto e a tabela nutricional ou selecione uma da galeria. A foto é enviada ao Gemini. Confira os campos extraídos e preencha pelo rótulo os dados que ficaram em branco.
+Para alimentos embalados, abra o leitor de código de barras no registro da refeição. Aponte a câmera para as barras, selecione uma imagem do código ou digite o número impresso na embalagem. A câmera ao vivo requer HTTPS ou localhost. O app procura o código nos favoritos da sua conta e, se necessário, consulta o [Open Food Facts](https://world.openfoodfacts.org/).
+
+Se o produto estiver ausente ou incompleto, preencha os dados pelo rótulo ou use **Analisar foto da embalagem**. Tire uma foto nítida com o nome do produto e a tabela nutricional ou selecione uma da galeria. Essa foto é enviada ao Gemini. Confira os dados e informe os gramas consumidos. Ao salvar a refeição, o produto identificado pelo código fica nos favoritos para a próxima leitura.
 
 Use **Salvar produto nos favoritos** para cadastrar o produto analisado e sua porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
 

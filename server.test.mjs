@@ -105,6 +105,108 @@ test('does not invent nutrition values when the AI service is unavailable', asyn
   });
 });
 
+test('looks up a barcode in Open Food Facts for signed-in users', async () => {
+  let calls = 0;
+  await withServer(async (origin) => {
+    const anonymous = await fetch(`${origin}/api/food-products/7891000315507`);
+    assert.equal(anonymous.status, 401);
+
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+
+    const invalid = await fetch(`${origin}/api/food-products/abc`, { headers: { cookie } });
+    assert.equal(invalid.status, 400);
+    assert.equal(calls, 0);
+
+    const response = await fetch(`${origin}/api/food-products/7891000315507`, { headers: { cookie } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      barcode: '7891000315507',
+      name: 'Whey Protein — Growth Supplements',
+      per100: { kcal: 400, carbs: 8, protein: 80, fat: 6 },
+    });
+    assert.equal(calls, 1);
+  }, {
+    fetchImpl: async (url, options) => {
+      calls += 1;
+      assert.equal(url, 'https://world.openfoodfacts.org/api/v2/product/7891000315507.json?fields=code%2Cproduct_name%2Cproduct_name_pt%2Cbrands%2Cnutrition_data_per%2Cnutriments');
+      assert.equal(options.signal.aborted, false);
+      return Response.json({
+        status: 1,
+        product: {
+          code: '7891000315507',
+          product_name: 'Whey Protein',
+          product_name_pt: 'Whey Protein',
+          brands: 'Growth Supplements',
+          nutrition_data_per: '100g',
+          nutriments: {
+            'energy-kcal_100g': 400,
+            carbohydrates_100g: 8,
+            proteins_100g: 80,
+            fat_100g: 6,
+          },
+        },
+      });
+    },
+  });
+});
+
+test('does not return per-100-gram values for products labeled per 100 ml', async () => {
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode-ml@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const response = await fetch(`${origin}/api/food-products/7891000315507`, { headers: { cookie } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      barcode: '7891000315507',
+      name: 'Bebida — Marca',
+      per100: {},
+    });
+  }, {
+    fetchImpl: async () => Response.json({
+      status: 1,
+      product: {
+        product_name: 'Bebida',
+        brands: 'Marca',
+        nutrition_data_per: '100ml',
+        nutriments: { 'energy-kcal_100g': 80, proteins_100g: 2 },
+      },
+    }),
+  });
+});
+
+test('reports missing barcode products and Open Food Facts failures', async () => {
+  let calls = 0;
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'barcode@example.com', password: 'a-strong-password' }),
+    });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const missing = await fetch(`${origin}/api/food-products/7891000315507`, { headers: { cookie } });
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: 'Produto não encontrado na base pública.' });
+
+    const unavailable = await fetch(`${origin}/api/food-products/7891000315507`, { headers: { cookie } });
+    assert.equal(unavailable.status, 502);
+  }, {
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return Response.json({ status: 0, status_verbose: 'product not found' });
+      throw new Error('Open Food Facts unavailable');
+    },
+  });
+});
+
 test('analyses a JPEG label with Gemini and returns only available zero-based per-100 nutrients', async () => {
   const previous = {
     key: process.env.GEMINI_API_KEY,

@@ -6,7 +6,8 @@ export interface MacroValues {
 }
 
 export interface Goal extends MacroValues { date: string }
-export interface Food extends MacroValues { name: string; grams: number; catalogId?: string; barcode?: string }
+export interface Food extends MacroValues { name: string; grams: number; catalogId?: string; barcode?: string; per100?: Partial<MacroValues> }
+export interface BarcodeProduct { barcode: string; name: string; per100: Partial<MacroValues> }
 export interface FoodLabelAnalysis { name: string; per100: Partial<MacroValues> }
 export interface Meal { id: string; date: string; name: string; items: Food[] }
 export interface Exercise { id: string; name: string; sets: number; reps: string | number }
