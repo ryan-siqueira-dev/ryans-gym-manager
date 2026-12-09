@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError } from './api';
 import { dateKey } from './core';
@@ -25,12 +25,55 @@ function Brand() {
   return <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>RyansGym<span className="brand-dot">.</span></div>;
 }
 
-function Auth({ onAuthenticated }: { onAuthenticated: (user: User) => Promise<void> }) {
+type ThemePreference = 'system' | 'light' | 'dark';
+
+function useThemeToggle() {
+  const [preference, setPreference] = useState<ThemePreference>(() => {
+    const saved = document.documentElement.dataset.themePreference;
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  });
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+
+  useEffect(() => {
+    const system = window.matchMedia('(prefers-color-scheme: dark)');
+    function applyTheme() {
+      const theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
+      document.documentElement.dataset.theme = theme;
+      setDark(theme === 'dark');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content',
+        theme === 'dark' ? '#171719' : '#f3f3f4');
+    }
+    applyTheme();
+    if (preference === 'system') {
+      system.addEventListener('change', applyTheme);
+      return () => system.removeEventListener('change', applyTheme);
+    }
+  }, [preference]);
+
+  function toggleTheme() {
+    const next: ThemePreference = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setPreference(next);
+    try {
+      localStorage.setItem('ryansgym-theme', next);
+    } catch {
+      // Keep the selection for this visit if storage is unavailable.
+    }
+  }
+
+  return <button type="button" className="button button-ghost theme-toggle"
+    aria-label={dark ? 'Ativar tema claro' : 'Ativar tema escuro'}
+    title={dark ? 'Ativar tema claro' : 'Ativar tema escuro'} onClick={toggleTheme}>
+    <Icon name={dark ? 'sun' : 'moon'} size={20} />
+  </button>;
+}
+
+function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) => Promise<void>; themePicker: ReactNode }) {
   const [register, setRegister] = useState(false);
   return <main className="auth-layout">
     <section className="auth-intro"><Brand /><h1>Seu ritmo,<br />todo dia.</h1><p>Treino, alimentação e evolução do peso em um só lugar.</p></section>
     <section className="surface auth-form">
       <h2>{register ? 'Criar conta' : 'Entrar'}</h2>
+      {themePicker}
       <Form key={String(register)} action={register ? 'Criar conta' : 'Entrar'} onDone={() => {}} onSave={async (data) => {
         const result = await api<{ user: User }>(register ? 'register' : 'login', 'POST', Object.fromEntries(data));
         await onAuthenticated(result.user);
@@ -44,6 +87,7 @@ function Auth({ onAuthenticated }: { onAuthenticated: (user: User) => Promise<vo
 }
 
 function App() {
+  const themeToggle = useThemeToggle();
   const [user, setUser] = useState<User | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({ state: null, revision: 0 });
   const [tab, setTab] = useState<Tab>('workout');
@@ -120,13 +164,14 @@ function App() {
 
   if (phase !== 'ready') return <main className="loading"><Brand />{phase === 'loading' ?
     <p role="status">Carregando…</p> : <><p role="alert">{error}</p><button className="button button-primary" onClick={() => location.reload()}>Tentar novamente</button></>}</main>;
-  if (!user) return <Auth onAuthenticated={authenticate} />;
+  if (!user) return <Auth onAuthenticated={authenticate} themePicker={themeToggle} />;
 
   const Screen = tabs.find((entry) => entry.key === tab)!.Screen;
   return <div className="app-shell">
     <header className="app-header">
       <Brand />
       <div className="header-actions">
+        {themeToggle}
         <button type="button" className="button button-ghost" aria-label="Atualizar" onClick={() => window.location.reload()}>
           <Icon name="refresh" size={18} /><span>Atualizar</span>
         </button>
