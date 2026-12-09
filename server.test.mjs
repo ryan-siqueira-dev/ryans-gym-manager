@@ -399,18 +399,3 @@ test('serves the built React client and stylesheet', async () => {
     }
   });
 });
-
-test('requires a session and validates USDA search requests', async () => {
-  await withServer(async (origin) => {
-    assert.equal((await fetch(origin + '/api/foods/search?q=arroz')).status, 401);
-    const register = await fetch(origin + '/api/register', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin },
-      body: JSON.stringify({ email: 'foods@example.com', password: 'a-strong-password' }),
-    });
-    const cookie = register.headers.get('set-cookie').split(';')[0];
-    const options = { headers: { cookie } };
-    assert.equal((await fetch(origin + '/api/foods/search?q=a', options)).status, 400);
-    assert.equal((await fetch(origin + '/api/foods/search?q=arroz', options)).status, 503);
-  }, { usdaApiKey: '', fetchImpl: () => assert.fail('No upstream provider should be called') });
-});

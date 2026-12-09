@@ -7,7 +7,6 @@ import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
 import BarcodeReader from './BarcodeReader';
-import { UsdaSearch } from './FoodLookup';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -491,8 +490,8 @@ function MealEditor({ meal, today, state, save, close }: {
         <div className="stack">
           {foods.map((food, index) => {
             const selected = foodCatalog.find(({ id }) => id === food.catalogId);
-            const searchCatalog = !selected && !food.barcode && !food.per100 && food.name.trim().length >= 2;
-            const results = searchCatalog ? findFoods(foodCatalog, food.name) : [];
+            const results = !selected && !food.barcode && !food.per100 && food.name.trim().length >= 2
+              ? findFoods(foodCatalog, food.name) : [];
             let validFavorite: Food | undefined;
             try { validFavorite = toFood(food); } catch { /* The draft is incomplete. */ }
             return (
@@ -527,8 +526,6 @@ function MealEditor({ meal, today, state, save, close }: {
                     )}>Remover</button>
                   </li>)}
                 </ul> : <p className="muted">Você ainda não tem alimentos favoritos.</p>)}
-                {searchCatalog && photoFor !== food.id && favoritesFor !== food.id &&
-                  <UsdaSearch key={food.name} query={food.name.trim()} onSelect={(entry) => selectCatalogFood(food.id, entry)} />}
                 {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name} · {entry.sourceName ?? 'TBCA'}</button></li>)}
                 </ul>}

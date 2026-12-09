@@ -21,4 +21,3 @@ services:
       AI_MODEL: ${AI_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
-      USDA_API_KEY: ${USDA_API_KEY:-}

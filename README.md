@@ -33,8 +33,6 @@ Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha t
 
 Digite o nome do alimento e selecione o preparo correspondente. O catálogo local reúne dados da [TACO, 4ª edição (NEPA/Unicamp, 2011)](https://nepa.unicamp.br/tabela-brasileira-de-composicao-de-alimentos-4a-edicao/) e uma seleção da [TBCA](https://www.tbca.net.br/). A busca funciona sem IA e a porção é calculada a partir dos valores por 100 g. O formulário indica a fonte de cada alimento. Para alimentos fora do catálogo, preencha os valores da porção pelo rótulo.
 
-Configure `USDA_API_KEY` no servidor ou no `.env` do Docker Compose. A chave gratuita pode ser solicitada na [página da API do USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup/). Em Dieta, digite o alimento e selecione **Buscar no USDA**. A busca traduz termos comuns em português e aceita buscas em inglês.
-
 Para regenerar os dados da TACO, execute `python3 scripts/import-taco.py` na raiz do projeto. O script baixa a planilha oficial e inclui as entradas com valores numéricos de calorias, carboidratos, proteínas e lipídios.
 
 Para alimentos embalados, abra o leitor de código de barras no registro da refeição. Aponte a câmera para as barras, selecione uma imagem do código ou digite o número impresso na embalagem. A câmera ao vivo requer HTTPS ou localhost. O app procura o código nos favoritos da sua conta e, se necessário, consulta o [Open Food Facts](https://world.openfoodfacts.org/).
