@@ -7,6 +7,7 @@ import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
 import BarcodeReader from './BarcodeReader';
+import { UsdaSearch } from './FoodLookup';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -19,6 +20,8 @@ interface FoodDraft {
   manualBarcode?: boolean;
   openFoodFacts?: boolean;
   fromPhoto?: boolean;
+  sourceUrl?: string;
+  source?: Food['source'];
   per100?: Partial<MacroValues>;
   kcal: string;
   carbs: string;
@@ -145,7 +148,10 @@ function toDraft(food?: Food): FoodDraft {
     grams: food ? String(food.grams) : '',
     catalogId: food?.catalogId,
     barcode: food?.barcode,
-    per100: food?.per100 ?? (food?.barcode ? foodPer100(food) : undefined),
+    source: food?.source,
+    sourceUrl: food?.catalogId?.match(/^usda:[0-9]+$/) ? `https://fdc.nal.usda.gov/food-details/${food.catalogId.slice(5)}/nutrients`
+      : food?.source === 'open-food-facts' && food.barcode?.match(/^(?:[0-9]{8}|[0-9]{12,14})$/) ? `https://world.openfoodfacts.org/product/${food.barcode}` : undefined,
+    per100: food?.per100 ?? (food && (food.barcode || food.catalogId?.startsWith('usda:')) ? foodPer100(food) : undefined),
     kcal: food ? String(food.kcal) : '',
     carbs: food ? String(food.carbs) : '',
     protein: food ? String(food.protein) : '',
@@ -172,11 +178,13 @@ function toFood(draft: FoodDraft): Food {
     protein: draft.protein,
     fat: draft.fat,
   });
+  const per100 = draft.per100;
   return {
     name: draft.name.trim(), grams, ...macros,
     ...(draft.catalogId ? { catalogId: draft.catalogId } : {}),
     ...(draft.barcode ? { barcode: draft.barcode } : {}),
     ...(draft.per100 ? { per100: draft.per100 } : {}),
+    ...(draft.source ? { source: draft.source } : {}),
   };
 }
 
@@ -199,7 +207,9 @@ function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
     catalogId: entry.id,
     barcode: undefined,
     fromPhoto: undefined,
-    per100: undefined,
+    sourceUrl: entry.sourceUrl,
+    source: undefined,
+    per100: entry.id.startsWith('usda:') ? entry.per100 : undefined,
     ...(portion ? valuesFromGoal(portion) : emptyMacros),
     needsReview: false,
     status: '',
@@ -254,6 +264,8 @@ function MealEditor({ meal, today, state, save, close }: {
           ...food,
           [key]: value,
           catalogId: undefined,
+          sourceUrl: undefined,
+          source: undefined,
           per100: undefined,
           status: priorStatus,
           ...(hadNutrition ? {
@@ -264,7 +276,7 @@ function MealEditor({ meal, today, state, save, close }: {
         };
       }
       if (key === 'kcal' || key === 'carbs' || key === 'protein' || key === 'fat') {
-        const next = { ...food, [key]: value };
+        const next = { ...food, [key]: value, source: undefined, sourceUrl: undefined };
         if (food.per100) {
           const grams = number(food.grams);
           const amount = value.trim() ? number(value) : NaN;
@@ -295,7 +307,7 @@ function MealEditor({ meal, today, state, save, close }: {
     const requestId = requestIds.current.get(id);
     setFoods((current) => current.map((food) => food.id === id ? {
       ...food,
-      name: '', barcode, catalogId: undefined, manualBarcode: false, fromPhoto: undefined, openFoodFacts: false, per100: undefined,
+      name: '', barcode, catalogId: undefined, manualBarcode: false, fromPhoto: undefined, openFoodFacts: false, source: undefined, sourceUrl: undefined, per100: undefined,
       ...emptyMacros, needsReview: false, status: lookingUpProduct,
     } : food));
     try {
@@ -308,6 +320,7 @@ function MealEditor({ meal, today, state, save, close }: {
         barcode: product.barcode || barcode,
         manualBarcode: Object.keys(product.per100).length < macroFields.length,
         openFoodFacts: true,
+        source: 'open-food-facts',
         per100: product.per100 ?? {},
         ...portionFields(product.per100 ?? {}, number(food.grams)),
         needsReview: false,
@@ -320,6 +333,7 @@ function MealEditor({ meal, today, state, save, close }: {
         ...food,
         manualBarcode: true,
         openFoodFacts: false,
+        source: undefined,
         status: `Código ${barcode} identificado. ${message} Você pode preencher os dados pelo rótulo.`,
       } : food));
     }
@@ -343,6 +357,8 @@ function MealEditor({ meal, today, state, save, close }: {
           grams,
           catalogId: undefined,
           fromPhoto: true,
+          sourceUrl: undefined,
+          source: food.barcode ? food.source : undefined,
           per100,
           ...portionFields(per100, number(grams)),
           needsReview: false,
@@ -361,7 +377,7 @@ function MealEditor({ meal, today, state, save, close }: {
     setFoods((current) => current.map((food) => {
       if (food.id !== id) return food;
       const grams = (keepPortion && food.grams.trim()) || String(favorite.grams);
-      const per100 = foodPer100(favorite);
+      const per100 = favorite.per100 ?? foodPer100(favorite);
       return {
         ...toDraft(favorite),
         id,
@@ -403,6 +419,8 @@ function MealEditor({ meal, today, state, save, close }: {
       setFoods((current) => current.map((item) => item.id === food.id ? {
         ...item,
         name: result.name || item.name,
+        source: undefined,
+        sourceUrl: undefined,
         per100: undefined,
         kcal: String(result.kcal),
         carbs: String(result.carbs),
@@ -509,15 +527,17 @@ function MealEditor({ meal, today, state, save, close }: {
                     )}>Remover</button>
                   </li>)}
                 </ul> : <p className="muted">Você ainda não tem alimentos favoritos.</p>)}
-                {searchCatalog && results.length === 0 && <small>Nenhum alimento encontrado na tabela. Use os valores do rótulo.</small>}
+                {searchCatalog && photoFor !== food.id && favoritesFor !== food.id &&
+                  <UsdaSearch key={food.name} query={food.name.trim()} onSelect={(entry) => selectCatalogFood(food.id, entry)} />}
                 {results.length > 0 && <ul className="food-options" aria-label="Alimentos da tabela">
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name} · {entry.sourceName ?? 'TBCA'}</button></li>)}
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
                 {food.status && <p className="muted" role="status">{food.status}</p>}
-                {food.barcode && food.openFoodFacts && <small><a href={`https://world.openfoodfacts.org/product/${food.barcode}`} target="_blank" rel="noreferrer">Consultar produto no Open Food Facts</a></small>}
-                {selected ? <>
-                  <small><a href={selected.sourceUrl} target="_blank" rel="noreferrer">Fonte: {selected.sourceName ?? 'TBCA'}</a></small>
+                {(food.barcode && food.openFoodFacts || food.sourceUrl || selected) && <small><a href={food.sourceUrl || (food.barcode && food.openFoodFacts ? `https://world.openfoodfacts.org/product/${food.barcode}` : selected?.sourceUrl)} target="_blank" rel="noreferrer">
+                  {food.barcode ? 'Fonte: Open Food Facts' : food.catalogId?.startsWith('usda:') ? 'Fonte: USDA FoodData Central' : `Fonte: ${selected?.sourceName ?? 'TBCA'}`}
+                </a></small>}
+                {food.catalogId && (selected || food.sourceUrl) ? <>
                   {food.kcal !== '' && <p className="muted" role="status">{macroFields.map(({ key, label, unit }) => `${label} ${display(Number(food[key]))} ${unit}`).join(' · ')}</p>}
                 </> : <>
                   <details className="manual-food" open={food.fromPhoto || food.manualBarcode || undefined}>

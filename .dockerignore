@@ -3,6 +3,7 @@
 !package-lock.json
 !tsconfig.json
 !server.mjs
+!usda-food.mjs
 !src/
 !src/**
 !public/

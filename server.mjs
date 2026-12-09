@@ -7,6 +7,8 @@ import { mkdirSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { searchUsdaFoods } from './usda-food.mjs';
+
 const scrypt = promisify(scryptCallback);
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC_DIR = resolve(ROOT, 'public');
@@ -125,7 +127,7 @@ async function serveStatic(request, response) {
   }
 }
 
-export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'), fetchImpl = fetch } = {}) {
+export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'), fetchImpl = fetch, usdaApiKey = process.env.USDA_API_KEY } = {}) {
   const db = createDatabase(dbPath);
   const server = createServer(async (request, response) => {
     response.setHeader('x-content-type-options', 'nosniff');
@@ -292,6 +294,28 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
         sendJson(response, 200, { barcode, name, per100 });
       } catch {
         sendJson(response, 502, { error: 'A consulta à base de alimentos está indisponível. Tente novamente.' });
+      }
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/foods/search') {
+      if (!user) {
+        sendJson(response, 401, { error: 'Entre na sua conta para consultar alimentos.' });
+        return;
+      }
+      const query = url.searchParams.get('q')?.trim() ?? '';
+      if (query.length < 2 || query.length > 120) {
+        sendJson(response, 400, { error: 'Informe um nome de 2 a 120 caracteres.' });
+        return;
+      }
+      if (!usdaApiKey?.trim()) {
+        sendJson(response, 503, { error: 'A busca do USDA precisa ser configurada no servidor.' });
+        return;
+      }
+      try {
+        sendJson(response, 200, await searchUsdaFoods(query, usdaApiKey, fetchImpl));
+      } catch {
+        sendJson(response, 502, { error: 'O catálogo está indisponível no momento. Tente novamente ou informe os valores manualmente.' });
       }
       return;
     }

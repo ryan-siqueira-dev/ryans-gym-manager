@@ -13,7 +13,7 @@ FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=3000 DB_PATH=/app/data/gym-manager.sqlite
 WORKDIR /app
 
-COPY server.mjs ./
+COPY server.mjs usda-food.mjs ./
 COPY --from=build /app/public/ ./public/
 RUN mkdir data && chown node:node data
 
