@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { favoriteFoodKey, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
+import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
 
 test('searches ingredients by accent-insensitive name and alias, preserving preparation choices', () => {
   const cooked = { name: 'Arroz polido, cozido', aliases: ['arroz branco'] };
@@ -53,4 +53,11 @@ test('finds TACO foods by common names and scales the published cooked rice valu
   const beans = findFoods(tacoFoodCatalog, 'feijao preto cozido');
   assert.equal(beans[0]?.id, 'taco-567');
   assert.ok(!beans.some(({ id }) => id === 'taco-562'));
+});
+
+test('finds a saved barcode using equivalent zero-padded GTIN forms', () => {
+  const food = { name: 'Whey', grams: 30, kcal: 120, carbs: 3, protein: 24, fat: 2, barcode: '0789891234567' };
+  assert.equal(findFavoriteByBarcode([food], '789891234567'), food);
+  assert.equal(findFavoriteByBarcode([food], '0789891234567'), food);
+  assert.equal(findFavoriteByBarcode([food], '789891234568'), undefined);
 });

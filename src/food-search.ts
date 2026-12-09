@@ -45,6 +45,11 @@ export function favoriteFoodKey(food: Food): string {
   return 'name:' + normalize(food.name.trim().replace(/\s+/g, ' '));
 }
 
+export function findFavoriteByBarcode(favorites: Food[], barcode: string): Food | undefined {
+  const canonical = barcode.padStart(13, '0');
+  return favorites.find((food) => food.barcode?.padStart(13, '0') === canonical);
+}
+
 export function upsertFavoriteFood(favorites: Food[], food: Food): Food[] {
   const key = favoriteFoodKey(food);
   return [...favorites.filter((entry) => favoriteFoodKey(entry) !== key), food];
