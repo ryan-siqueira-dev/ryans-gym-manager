@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AppState, BarcodeProduct, Food, FoodLabelAnalysis, Goal, MacroValues, Meal, SectionProps } from './types';
+import type { AppState, BarcodeProduct, Food, FoodLabelAnalysis, Goal, MacroValues, Meal, PlannedMeal, SectionProps } from './types';
 import { Form, ImportDialog, Icon, Modal } from './ui';
 import { dateLabel, display, nutrients, number, parseImport, totals, uid } from './core';
 import { api } from './api';
@@ -7,6 +7,8 @@ import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
 import BarcodeReader from './BarcodeReader';
+import FixedMeals from './FixedMeals';
+import { activeMealPlan, mealTargetsForDay, suggestedFoodGrams } from './meal-plan';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -215,14 +217,61 @@ function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
   };
 }
 
-function MealEditor({ meal, today, state, save, close }: {
+function PortionSuggestion({ food, foods, catalogFood, target, onApply }: {
+  food: FoodDraft;
+  foods: FoodDraft[];
+  catalogFood?: CatalogFood;
+  target: MacroValues;
+  onApply: (grams: number, per100: Partial<MacroValues>) => void;
+}) {
+  const [macro, setMacro] = useState<keyof MacroValues>('carbs');
+  const macros = macroFields.filter(({ key }) => key !== 'kcal');
+  const label = macros.find(({ key }) => key === macro)!.label.toLowerCase();
+  const per100: Partial<MacroValues> = { ...(food.per100 ?? catalogFood?.per100) };
+  const grams = number(food.grams);
+  for (const { key } of macroFields) {
+    const amount = number(food[key]);
+    if (per100[key] === undefined && grams > 0 && amount >= 0) per100[key] = amount * 100 / grams;
+  }
+  const consumed = foods.reduce((sum, other) => {
+    const amount = number(other[macro]);
+    return sum + (other.id !== food.id && !other.needsReview && amount > 0 ? amount : 0);
+  }, 0);
+  const suggested = suggestedFoodGrams(per100, macro, target[macro], consumed);
+  const portion = suggested === undefined ? undefined : Math.round(suggested * 10) / 10;
+
+  return <div className="stack">
+    <label className="field">
+      <span>Macro para calcular a sugestão</span>
+      <select value={macro} onChange={(event) => setMacro(event.currentTarget.value as keyof MacroValues)}>
+        {macros.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>
+    {portion === undefined ? <p className="muted">{per100[macro] === 0
+      ? `Este alimento tem 0 g de ${label}.`
+      : `Informe a quantidade de ${label} do alimento para calcular a porção.`}</p>
+      : portion === 0 ? <p className="muted">O saldo de {label} desta refeição já foi coberto.</p>
+      : <>
+        <p><strong>{display(portion)} g de {food.name}</strong> para atingir a meta de {label}.</p>
+        <p className="muted">{macros.map(({ key, label }) => {
+          const amount = per100[key];
+          return `${label} · ${amount === undefined ? 'sem dados' : display(amount * portion / 100) + ' g'}`;
+        }).join(' · ')}</p>
+        <button className="button button-secondary" type="button" onClick={() => onApply(portion, per100)}>Aplicar sugestão</button>
+      </>}
+  </div>;
+}
+
+function MealEditor({ meal, plannedMeal, target, today, state, save, close }: {
   meal?: Meal;
+  plannedMeal?: PlannedMeal;
+  target?: MacroValues;
   today: string;
   state: AppState;
   save: (next: AppState) => Promise<boolean>;
   close: () => void;
 }) {
-  const [name, setName] = useState(meal?.name ?? 'Café da manhã');
+  const [name, setName] = useState(meal?.name ?? plannedMeal?.name ?? 'Café da manhã');
   const [foods, setFoods] = useState<FoodDraft[]>(() => meal?.items.length ? meal.items.map(toDraft) : [toDraft()]);
   const deletingMeal = Boolean(meal && foods.length === 0);
   const requestIds = useRef(new Map<string, number>());
@@ -466,6 +515,10 @@ function MealEditor({ meal, today, state, save, close }: {
               date: meal?.date ?? today,
               name: name.trim(),
               items,
+              ...((plannedMeal || meal?.planMealId) && {
+                planMealId: plannedMeal?.id ?? meal?.planMealId,
+                status: meal?.status ?? 'open',
+              }),
             };
             if (!nextMeal.name) throw new Error('Informe o nome da refeição.');
             setError('');
@@ -481,12 +534,12 @@ function MealEditor({ meal, today, state, save, close }: {
           }
         }}
       >
-        <label className="field">
+        {plannedMeal || meal?.planMealId ? <p className="muted" aria-label="Refeição planejada">{name}</p> : <label className="field">
           <span>Refeição</span>
           <select name="meal" value={name} onChange={(event) => setName(event.currentTarget.value)}>
             {['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'].map((label) => <option key={label}>{label}</option>)}
           </select>
-        </label>
+        </label>}
         <div className="stack">
           {foods.map((food, index) => {
             const selected = foodCatalog.find(({ id }) => id === food.catalogId);
@@ -530,6 +583,13 @@ function MealEditor({ meal, today, state, save, close }: {
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name} · {entry.sourceName ?? 'TBCA'}</button></li>)}
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
+                {target && <PortionSuggestion food={food} foods={foods} catalogFood={selected} target={target} onApply={(grams, per100) => {
+                  invalidate(food.id);
+                  setFoods((current) => current.map((item) => item.id === food.id ? {
+                    ...item, grams: String(grams), per100, ...portionFields(per100, grams),
+                    needsReview: false, status: 'Porção atualizada pela sugestão.',
+                  } : item));
+                }} />}
                 {food.status && <p className="muted" role="status">{food.status}</p>}
                 {(food.barcode && food.openFoodFacts || food.sourceUrl || selected) && <small><a href={food.sourceUrl || (food.barcode && food.openFoodFacts ? `https://world.openfoodfacts.org/product/${food.barcode}` : selected?.sourceUrl)} target="_blank" rel="noreferrer">
                   {food.barcode ? 'Fonte: Open Food Facts' : food.catalogId?.startsWith('usda:') ? 'Fonte: USDA FoodData Central' : `Fonte: ${selected?.sourceName ?? 'TBCA'}`}
@@ -565,13 +625,20 @@ function MealEditor({ meal, today, state, save, close }: {
 export default function Diet({ state, today, save }: SectionProps) {
   const [modal, setModal] = useState<DietModal>(null);
   const [editingMeal, setEditingMeal] = useState<Meal | undefined>();
+  const [editingPlannedMeal, setEditingPlannedMeal] = useState<PlannedMeal | undefined>();
   const goal = currentGoal(state.goals, today);
-  const meals = state.meals.filter((meal) => meal.date === today);
-  const total = totals(meals);
+  const mealsToday = state.meals.filter((meal) => meal.date === today);
+  const meals = mealsToday.filter((meal) => !meal.planMealId);
+  const plannedMeals = activeMealPlan(state.mealPlans ?? [], today)?.meals ?? [];
+  const editorTarget = editingPlannedMeal && goal ? mealTargetsForDay(
+    plannedMeals, mealsToday.filter((meal) => meal.planMealId !== editingPlannedMeal.id), goal,
+  )[editingPlannedMeal.id] : undefined;
+  const total = totals(mealsToday);
   const history = [...state.meals].filter((meal) => meal.date < today).sort((a, b) => b.date.localeCompare(a.date));
 
-  function openMeal(meal?: Meal) {
+  function openMeal(meal?: Meal, plannedMeal?: PlannedMeal) {
     setEditingMeal(meal);
+    setEditingPlannedMeal(plannedMeal);
     setModal('meal');
   }
 
@@ -627,10 +694,14 @@ export default function Diet({ state, today, save }: SectionProps) {
         </button>
       </section>
 
+      <FixedMeals state={state} today={today} save={save} onEditMeal={(meal, planMealId) => openMeal(
+        meal, plannedMeals.find((plannedMeal) => plannedMeal.id === planMealId),
+      )} />
+
       <section className="section stack" aria-labelledby="meals-heading">
         <div className="section-heading between">
           <div>
-            <h2 id="meals-heading">Refeições</h2>
+            <h2 id="meals-heading">Refeições avulsas</h2>
             <p className="muted">Adicione cada alimento e a quantidade em gramas.</p>
           </div>
           <button className="button button-primary" type="button" onClick={() => openMeal()}>
@@ -658,7 +729,7 @@ export default function Diet({ state, today, save }: SectionProps) {
             })}
           </div>
         ) : (
-          <p className="empty-state">Nenhuma refeição registrada hoje. Adicione a primeira para acompanhar suas metas.</p>
+          <p className="empty-state">Nenhuma refeição avulsa registrada hoje.</p>
         )}
       </section>
 
@@ -674,9 +745,9 @@ export default function Diet({ state, today, save }: SectionProps) {
                 <div className="between row">
                   <div>
                     <h3>{meal.name}</h3>
-                    <p className="muted">{dateLabel(meal.date)} · {meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
+                    <p className="muted">{dateLabel(meal.date)} · {meal.status === 'skipped' && 'Pulada'}{meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
                   </div>
-                  <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name} de ${dateLabel(meal.date)}`}><Icon name="edit" /></button>
+                  {meal.status !== 'skipped' && <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name} de ${dateLabel(meal.date)}`}><Icon name="edit" /></button>}
                 </div>
                 <p className="muted">{display(totals([meal]).kcal)} kcal</p>
               </article>
@@ -691,7 +762,7 @@ export default function Diet({ state, today, save }: SectionProps) {
     <div className="stack">
       {content}
       {modal === 'goal' && <GoalEditor initial={goalEditor?.initial ?? goal} imported={goalEditor?.imported ?? false} today={today} state={state} save={save} close={() => setModal(null)} />}
-      {modal === 'meal' && <MealEditor key={editingMeal?.id ?? 'new'} meal={editingMeal} today={today} state={state} save={save} close={() => setModal(null)} />}
+      {modal === 'meal' && <MealEditor key={editingMeal?.id ?? editingPlannedMeal?.id ?? 'new'} meal={editingMeal} plannedMeal={editingPlannedMeal} target={editorTarget} today={today} state={state} save={save} close={() => setModal(null)} />}
       {modal === 'import' && <ImportDialog close={() => setModal(null)} onReview={(source) => {
         const imported = parseImport(source, 'goals');
         setGoalEditor({ initial: imported, imported: true });
