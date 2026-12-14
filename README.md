@@ -34,9 +34,13 @@ Para uso pessoal, o [plano Hobby da Vercel](https://vercel.com/docs/plans/hobby)
 3. Na Vercel, defina `DATABASE_URL` como variável sensível de produção com a [URL do pool em modo transação](https://supabase.com/docs/guides/database/connecting-to-postgres). Use a URL sem parâmetros TLS e configure `DATABASE_CA` com o [certificado CA oficial do Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement), em formato PEM.
 4. Faça o deploy com `vercel --prod`. Abra o endereço publicado e verifique o cadastro ou login. A URL de produção funciona no Safari do iPhone.
 
+## Hospedar numa VM com Docker
+
+O [guia de hospedagem](deploy/README.md) mostra como subir o app numa VM Oracle Cloud Always Free com HTTPS automático e disco persistente para o SQLite.
+
 ## Usar no iPhone
 
-Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha todos os acessos apontando para a mesma instância e inclua o banco SQLite nos backups do servidor. Abra a URL no Safari e escolha **Compartilhar → Adicionar à Tela de Início**. A mesma conta acessa os registros de qualquer aparelho conectado a essa URL.
+Abra a URL HTTPS da sua instalação no Safari e escolha **Compartilhar → Adicionar à Tela de Início**. A mesma conta acessa os registros de qualquer aparelho conectado a essa URL.
 
 ## Composição das refeições
 
