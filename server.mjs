@@ -1,11 +1,10 @@
 import { createServer } from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { scrypt as scryptCallback, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createStore } from './db/store.mjs';
 
 const scrypt = promisify(scryptCallback);
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -57,35 +56,9 @@ function parseCookies(header = '') {
   }).filter(([key]) => key));
 }
 
-function createDatabase(dbPath) {
-  if (dbPath !== ':memory:') mkdirSync(resolve(dbPath, '..'), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS user_state (
-      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-      state_json TEXT NOT NULL,
-      revision INTEGER NOT NULL
-    );
-  `);
-  return db;
-}
-
-function cookieOptions(request) {
-      const secure = request.socket.encrypted || request.headers['x-forwarded-proto'] === 'https';
-  return `Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}`;
+function cookieOptions(request, maxAge = SESSION_DAYS * 86400) {
+  const secure = request.socket.encrypted || request.headers['x-forwarded-proto'] === 'https';
+  return `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 
 function originIsAllowed(request) {
@@ -125,9 +98,28 @@ async function serveStatic(request, response) {
   }
 }
 
-export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'), fetchImpl = fetch } = {}) {
-  const db = createDatabase(dbPath);
-  const server = createServer(async (request, response) => {
+export function createRequestHandler(options) {
+  return createRequestListener(options).handle;
+}
+
+function createRequestListener({
+  dbPath = process.env.DB_PATH || resolve(ROOT, 'data/gym-manager.sqlite'),
+  databaseUrl = process.env.DATABASE_URL,
+  fetchImpl = fetch,
+} = {}) {
+  let storePromise;
+  function getStore() {
+    if (process.env.VERCEL === '1' && !databaseUrl) {
+      throw new Error('DATABASE_URL is required on Vercel');
+    }
+    storePromise ??= createStore({ dbPath, databaseUrl }).catch((error) => {
+      storePromise = undefined;
+      throw error;
+    });
+    return storePromise;
+  }
+
+  async function handle(request, response) {
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('referrer-policy', 'same-origin');
     response.setHeader('x-frame-options', 'DENY');
@@ -149,6 +141,8 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
       return;
     }
 
+    const store = await getStore();
+
     if (method === 'POST' && ['/api/register', '/api/login'].includes(url.pathname)) {
       try {
         const body = await readBody(request);
@@ -164,17 +158,16 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
           const salt = randomBytes(16);
           const passwordHash = await scrypt(password, salt, 64);
           try {
-            const result = db.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').run(email, `${salt.toString('hex')}:${passwordHash.toString('hex')}`);
-            user = { id: Number(result.lastInsertRowid), email };
+            user = await store.registerUser(email, `${salt.toString('hex')}:${passwordHash.toString('hex')}`);
           } catch (error) {
-            if (error.code === 'ERR_SQLITE_ERROR') {
+            if (error.code === 'DUPLICATE_EMAIL') {
               sendJson(response, 409, { error: 'Já existe uma conta com esse e-mail.' });
               return;
             }
             throw error;
           }
         } else {
-          const row = db.prepare('SELECT id, email, password_hash FROM users WHERE email = ? COLLATE NOCASE').get(email);
+          const row = await store.getUserByEmail(email);
           if (!row) {
             sendJson(response, 401, { error: 'E-mail ou senha incorretos.' });
             return;
@@ -191,7 +184,7 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
 
         const token = randomBytes(32).toString('base64url');
         const expiry = Date.now() + SESSION_DAYS * 86400_000;
-        db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hash(token), user.id, expiry);
+        await store.createSession(hash(token), user.id, expiry);
         sendJson(response, url.pathname === '/api/register' ? 201 : 200, { user: { email: user.email } }, {
           'set-cookie': `${SESSION_COOKIE}=${token}; ${cookieOptions(request)}`,
         });
@@ -202,11 +195,7 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
     }
 
     const token = parseCookies(request.headers.cookie)[SESSION_COOKIE];
-    const user = token ? db.prepare(`
-      SELECT users.id, users.email FROM sessions
-      JOIN users ON users.id = sessions.user_id
-      WHERE sessions.token_hash = ? AND sessions.expires_at > ?
-    `).get(hash(token), Date.now()) : null;
+    const user = token ? await store.getSessionUser(hash(token), Date.now()) : null;
 
     if (method === 'GET' && url.pathname === '/api/session') {
       sendJson(response, 200, { user: user ? { email: user.email } : null });
@@ -214,10 +203,10 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
     }
 
     if (method === 'POST' && url.pathname === '/api/logout') {
-      if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash(token));
+      if (token) await store.deleteSession(hash(token));
       response.writeHead(204, {
         'cache-control': 'no-store',
-        'set-cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${request.socket.encrypted ? '; Secure' : ''}`,
+        'set-cookie': `${SESSION_COOKIE}=; ${cookieOptions(request, 0)}`,
       });
       response.end();
       return;
@@ -370,7 +359,7 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
         return;
       }
       if (method === 'GET') {
-        const row = db.prepare('SELECT state_json, revision FROM user_state WHERE user_id = ?').get(user.id);
+        const row = await store.getState(user.id);
         sendJson(response, 200, row ? { state: JSON.parse(row.state_json), revision: row.revision } : { state: null, revision: 0 });
         return;
       }
@@ -385,24 +374,12 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
           sendJson(response, 400, { error: 'Estado inválido ou muito grande.' });
           return;
         }
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          const row = db.prepare('SELECT revision FROM user_state WHERE user_id = ?').get(user.id);
-          const currentRevision = row?.revision ?? 0;
-          if (body.revision !== currentRevision) {
-            db.exec('ROLLBACK');
-            sendJson(response, 409, { error: 'Os dados mudaram em outra sessão. Atualize e tente novamente.', revision: currentRevision });
-            return;
-          }
-          const revision = currentRevision + 1;
-          db.prepare(`INSERT INTO user_state (user_id, state_json, revision) VALUES (?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json, revision = excluded.revision`).run(user.id, encoded, revision);
-          db.exec('COMMIT');
-          sendJson(response, 200, { state: body.state, revision });
-        } catch (error) {
-          db.exec('ROLLBACK');
-          throw error;
+        const { conflict, revision } = await store.saveState(user.id, encoded, body.revision);
+        if (conflict) {
+          sendJson(response, 409, { error: 'Os dados mudaram em outra sessão. Atualize e tente novamente.', revision });
+          return;
         }
+        sendJson(response, 200, { state: body.state, revision });
       } catch (error) {
         sendJson(response, error.status ?? 500, { error: error.status ? error.message : 'Não foi possível salvar os dados.' });
       }
@@ -464,9 +441,28 @@ export function createAppServer({ dbPath = process.env.DB_PATH || resolve(ROOT, 
     }
 
     sendJson(response, 404, { error: 'Não encontrado.' });
+  }
+
+  function close() {
+    return storePromise?.then((store) => store.close());
+  }
+
+  return { handle, close };
+}
+
+export function createAppServer(options) {
+  const { handle, close } = createRequestListener(options);
+  const server = createServer((request, response) => {
+    handle(request, response).catch((error) => {
+      console.error('API request failed', error);
+      if (response.headersSent) response.destroy(error);
+      else sendJson(response, 500, { error: 'Não foi possível concluir a solicitação.' });
+    });
   });
 
-  server.on('close', () => db.close());
+  server.on('close', () => {
+    close()?.catch((error) => console.error('Database close failed', error));
+  });
   return server;
 }
 

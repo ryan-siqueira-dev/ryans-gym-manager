@@ -25,6 +25,15 @@ Se a porta 3000 estiver ocupada por outro serviço, use `RYANSGYM_PORT=3001 dock
 
 Para acompanhar os logs, use `docker compose logs -f ryansgym`. Para parar e remover o contêiner, use `docker compose down`. Se usar estimativas com IA, configure `AI_API_KEY` no ambiente ou em um arquivo `.env` na pasta do projeto.
 
+## Hospedar na Vercel com Supabase
+
+Para uso pessoal, o [plano Hobby da Vercel](https://vercel.com/docs/plans/hobby) hospeda a interface e a API. O Postgres do Supabase guarda as contas, sessões e registros em um esquema privado.
+
+1. Em um projeto Supabase dedicado, aplique [db/schema.sql](db/schema.sql) com acesso administrativo.
+2. Crie uma credencial Postgres de aplicação com acesso ao esquema `ryansgym`. Conceda `SELECT, INSERT` em `users`, `SELECT, INSERT, DELETE` em `sessions`, `SELECT, INSERT, UPDATE` em `user_state` e `USAGE` na sequência de usuários.
+3. Na Vercel, defina `DATABASE_URL` como variável sensível de produção com a [URL do pool em modo transação](https://supabase.com/docs/guides/database/connecting-to-postgres). Use a URL sem parâmetros TLS e configure `DATABASE_CA` com o [certificado CA oficial do Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement), em formato PEM.
+4. Faça o deploy com `vercel --prod`. Abra o endereço publicado e verifique o cadastro ou login. A URL de produção funciona no Safari do iPhone.
+
 ## Usar no iPhone
 
 Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha todos os acessos apontando para a mesma instância e inclua o banco SQLite nos backups do servidor. Abra a URL no Safari e escolha **Compartilhar → Adicionar à Tela de Início**. A mesma conta acessa os registros de qualquer aparelho conectado a essa URL.

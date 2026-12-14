@@ -14,6 +14,7 @@ ENV NODE_ENV=production PORT=3000 DB_PATH=/app/data/gym-manager.sqlite
 WORKDIR /app
 
 COPY server.mjs ./
+COPY db/store.mjs ./db/store.mjs
 COPY --from=build /app/public/ ./public/
 RUN mkdir data && chown node:node data
 
