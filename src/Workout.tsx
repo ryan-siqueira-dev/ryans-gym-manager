@@ -8,7 +8,9 @@ const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', '
 type ExerciseDraft = Exercise;
 
 function seriesSummary(series: Series[]) {
-  return series.map(({ reps, load }) => `${reps} rep. × ${load === null ? 'peso corporal' : `${display(load)} kg`}`).join(' · ');
+  return series.map(({ reps, load }) => (
+    load === null ? `${reps} rep. (sem carga registrada)` : `${reps} rep. × ${display(load)} kg`
+  )).join(' · ');
 }
 
 function recordFor(state: AppState, exercise: Exercise, today: string) {
@@ -165,7 +167,7 @@ function SetLogger({
           return save(next);
         }}
       >
-        <p className="muted">Registre as séries feitas hoje, {dateLabel(today)}. Deixe a carga em branco para peso corporal.</p>
+        <p className="muted">Registre as séries de hoje, {dateLabel(today)}. Informe a carga indicada na máquina ou o peso usado no exercício. Se fez a série sem carga, deixe o campo em branco.</p>
         <div className="stack">
           {series.map((item, index) => (
             <fieldset className="surface fields" key={index}>
@@ -182,12 +184,12 @@ function SetLogger({
                 />
               </label>
               <label>
-                Carga em kg
+                Carga do exercício (kg)
                 <input
                   name={`load-${index}`}
                   inputMode="decimal"
                   value={item.load ?? ''}
-                  placeholder="Peso corporal"
+                  placeholder="Ex.: 25"
                   onChange={(event) => update(index, { load: event.target.value })}
                 />
               </label>
