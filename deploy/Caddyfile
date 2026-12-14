@@ -1,0 +1,3 @@
+{$RYANSGYM_DOMAIN} {
+	reverse_proxy ryansgym:3000
+}

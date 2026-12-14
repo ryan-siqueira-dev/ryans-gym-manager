@@ -25,6 +25,10 @@ Se a porta 3000 estiver ocupada por outro serviço, use `RYANSGYM_PORT=3001 dock
 
 Para acompanhar os logs, use `docker compose logs -f ryansgym`. Para parar e remover o contêiner, use `docker compose down`. Se usar estimativas com IA, configure `AI_API_KEY` no ambiente ou em um arquivo `.env` na pasta do projeto.
 
+## Hospedar gratuitamente
+
+O [guia de hospedagem](deploy/README.md) mostra como subir o app numa VM Oracle Cloud Always Free com HTTPS automático e disco persistente para o SQLite.
+
 ## Usar no iPhone
 
 Hospede o processo Node em um servidor com HTTPS e disco persistente. Mantenha todos os acessos apontando para a mesma instância e inclua o banco SQLite nos backups do servidor. Abra a URL no Safari e escolha **Compartilhar → Adicionar à Tela de Início**. A mesma conta acessa os registros de qualquer aparelho conectado a essa URL.
