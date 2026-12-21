@@ -98,8 +98,22 @@ function normalizeWorkoutDay(entry: unknown) {
 }
 
 function parseWorkout(value: unknown): WorkoutImport {
-  const localized = isRecord(value) && !('days' in value) && Array.isArray(value.semana);
-  const entries: unknown = localized ? (value.semana as unknown[]).map(normalizeWorkoutDay) : isRecord(value) ? value.days : undefined;
+  const localized = isRecord(value) && !('days' in value);
+  let entries = isRecord(value) ? value.days : undefined;
+  if (localized && Array.isArray(value.semana)) {
+    entries = value.semana.map(normalizeWorkoutDay);
+  } else if (localized && Array.isArray(value.treinos) && value.treinos.length) {
+    const week = value.treinos.map(normalizeWorkoutDay);
+    if (value.descanso !== undefined) {
+      if (!isRecord(value.descanso) || (value.descanso.dias !== undefined && !Array.isArray(value.descanso.dias))) {
+        throw new Error('Informe os dias de descanso em uma lista.');
+      }
+      for (const dia of value.descanso.dias ?? []) {
+        week.push(normalizeWorkoutDay({ dia, descanso: true }));
+      }
+    }
+    entries = week;
+  }
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error('A ficha precisa incluir pelo menos um dia com exercícios.');
   }
