@@ -72,8 +72,10 @@ function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) 
   return <main className="auth-layout">
     <section className="auth-intro"><Brand /><h1>Seu ritmo,<br />todo dia.</h1><p>Treino, alimentação e medidas corporais em um só lugar.</p></section>
     <section className="surface auth-form">
-      <h2>{register ? 'Criar conta' : 'Entrar'}</h2>
-      {themePicker}
+      <div className="row between section-heading">
+        <h2>{register ? 'Criar conta' : 'Entrar'}</h2>
+        {themePicker}
+      </div>
       <Form key={String(register)} action={register ? 'Criar conta' : 'Entrar'} onDone={() => {}} onSave={async (data) => {
         const result = await api<{ user: User }>(register ? 'register' : 'login', 'POST', Object.fromEntries(data));
         await onAuthenticated(result.user);
