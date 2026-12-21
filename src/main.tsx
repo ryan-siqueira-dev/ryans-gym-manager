@@ -12,11 +12,11 @@ import './style.css';
 
 type User = { email: string };
 type Snapshot = { state: AppState | null; revision: number };
-const emptyState: AppState = { days: [], sets: [], goals: [], meals: [], weights: [] };
+const emptyState: AppState = { days: [], sets: [], goals: [], meals: [], weights: [], measurements: [] };
 const tabs = [
   { key: 'workout', label: 'Treino', icon: 'dumbbell', Screen: Workout },
   { key: 'diet', label: 'Dieta', icon: 'fork', Screen: Diet },
-  { key: 'weight', label: 'Peso', icon: 'scale', Screen: Weight },
+  { key: 'weight', label: 'Corpo', icon: 'scale', Screen: Weight },
   { key: 'performance', label: 'Desempenho', icon: 'trend', Screen: Performance },
 ] as const;
 type Tab = typeof tabs[number]['key'];
@@ -70,7 +70,7 @@ function useThemeToggle() {
 function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) => Promise<void>; themePicker: ReactNode }) {
   const [register, setRegister] = useState(false);
   return <main className="auth-layout">
-    <section className="auth-intro"><Brand /><h1>Seu ritmo,<br />todo dia.</h1><p>Treino, alimentação e evolução do peso em um só lugar.</p></section>
+    <section className="auth-intro"><Brand /><h1>Seu ritmo,<br />todo dia.</h1><p>Treino, alimentação e medidas corporais em um só lugar.</p></section>
     <section className="surface auth-form">
       <h2>{register ? 'Criar conta' : 'Entrar'}</h2>
       {themePicker}

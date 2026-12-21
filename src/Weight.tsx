@@ -1,26 +1,27 @@
 import { useState } from 'react';
 import { dateLabel, display, number } from './core';
-import type { SectionProps, WeightEntry } from './types';
+import type { SectionProps } from './types';
+import { measures, saveMeasurement } from './measurements';
 import { Form, Icon, Modal } from './ui';
 
 const shortDate = (value: string) => dateLabel(value).slice(0, 5);
 const timestamp = (date: string) => Date.parse(date + 'T00:00:00Z');
 
-function WeightChart({ history }: { history: WeightEntry[] }) {
+function ProgressChart({ history, unit }: { history: { date: string; value: number }[]; unit: string }) {
   const first = history[0];
   const last = history[history.length - 1];
-  const values = history.map((entry) => entry.kg);
+  const values = history.map((entry) => entry.value);
   const min = Math.min(...values), max = Math.max(...values);
   const range = max - min || 1;
   const timeRange = timestamp(last.date) - timestamp(first.date);
   const points = history.map((entry) => ({
     x: 12 + (timestamp(entry.date) - timestamp(first.date)) * 296 / timeRange,
-    y: max === min ? 56 : 92 - (entry.kg - min) * 72 / range,
+    y: max === min ? 56 : 92 - (entry.value - min) * 72 / range,
   }));
   const line = points.map(({ x, y }) => `${x},${y}`).join(' ');
   const endpoint = points[points.length - 1];
   return <figure className="weight-chart">
-    <svg viewBox="0 0 320 110" role="img" aria-label={`Evolução de ${display(first.kg)} a ${display(last.kg)} kg`}>
+    <svg viewBox="0 0 320 110" role="img" aria-label={`Evolução de ${display(first.value)} a ${display(last.value)} ${unit}`}>
       <path className="chart-grid" d="M12 20h296M12 56h296M12 92h296" />
       <polygon points={`12,104 ${line} 308,104`} className="chart-fill" />
       <polyline points={line} className="chart-line" />
@@ -30,7 +31,21 @@ function WeightChart({ history }: { history: WeightEntry[] }) {
   </figure>;
 }
 
-export default function Weight({ today, state, save }: SectionProps) {
+export default function Weight(props: SectionProps) {
+  const [body, setBody] = useState(false);
+  return <>
+    <header className="page-heading stack">
+      <h1>Corpo</h1>
+      <div className="segmented" role="group" aria-label="Tipo de registro">
+        <button aria-pressed={!body} onClick={() => setBody(false)}>Peso</button>
+        <button aria-pressed={body} onClick={() => setBody(true)}>Medidas</button>
+      </div>
+    </header>
+    {body ? <Measurements {...props} /> : <WeighIns {...props} />}
+  </>;
+}
+
+function WeighIns({ today, state, save }: SectionProps) {
   const [editing, setEditing] = useState<string | null>(null);
   const history = [...state.weights].sort((a,b) => a.date.localeCompare(b.date));
   const latest = history.at(-1);
@@ -44,7 +59,7 @@ export default function Weight({ today, state, save }: SectionProps) {
   }
   return <>
     <header className="page-heading row between">
-      <div><h1>Peso</h1><p className="muted">Acompanhe sua evolução.</p></div>
+      <h2>Peso</h2>
       <button className="button button-primary" onClick={() => setEditing(today)}><Icon name="plus" size={18} />Registrar peso</button>
     </header>
     <section className="surface weight-hero">
@@ -53,7 +68,7 @@ export default function Weight({ today, state, save }: SectionProps) {
         <span className="icon-tile"><Icon name="scale" size={24} /></span>
       </div>
       {latest ? <p className="muted">{dateLabel(latest.date)}</p> : <p className="muted">Sua primeira pesagem aparece aqui.</p>}
-      {history.length > 1 && <WeightChart history={history} />}
+      {history.length > 1 && <ProgressChart unit="kg" history={history.map(({ date, kg }) => ({ date, value: kg }))} />}
     </section>
     <section className="section"><h2 className="section-heading">Histórico</h2>
       {history.length ? <div className="surface record-list">{[...history].reverse().map((entry) =>
@@ -67,6 +82,80 @@ export default function Weight({ today, state, save }: SectionProps) {
       <Form onSave={saveWeight} onDone={() => setEditing(null)}>
         <label>Data<input name="date" type="date" defaultValue={editing} max={today} required /></label>
         <label>Peso em kg<input name="kg" inputMode="decimal" defaultValue={current?.kg} required /></label>
+      </Form>
+    </Modal>}
+  </>;
+}
+
+type Region = keyof typeof measures;
+const regions = Object.keys(measures) as Region[];
+
+function Measurements({ today, state, save }: SectionProps) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Region>();
+  const history = [...(state.measurements ?? [])].sort((a, b) => b.date.localeCompare(a.date));
+  const current = history.find(entry => entry.date === editing);
+  const available = regions.filter(key => history.some(entry => entry[key] !== undefined));
+  const region = selected && available.includes(selected) ? selected : available[0];
+  const points = history.flatMap(entry => {
+    const value = entry[region];
+    return value === undefined ? [] : [{ date: entry.date, value }];
+  }).reverse();
+  const latest = points.at(-1);
+
+  async function submit(data: FormData) {
+    const measurements = saveMeasurement(history, current?.date ?? null, data, today);
+    const saved = await save({ ...state, measurements });
+    const entry = measurements.find(item => item.date === data.get('date'));
+    if (saved && entry && entry[region] === undefined) {
+      setSelected(regions.find(key => entry[key] !== undefined));
+    }
+    return saved;
+  }
+
+  return <>
+    <div className="page-heading row between">
+      <h2>Medidas corporais</h2>
+      <button className="button button-primary" onClick={() => setEditing('new')}>
+        <Icon name="plus" size={18} />Registrar
+      </button>
+    </div>
+    {latest && <section className="surface weight-hero">
+      <label>Região do corpo
+        <select value={region} onChange={event => setSelected(event.target.value as Region)}>
+          {available.map(key => <option key={key} value={key}>{measures[key]}</option>)}
+        </select>
+      </label>
+      <p className="weight-value">{display(latest.value)} <span>cm</span></p>
+      <p className="muted">{dateLabel(latest.date)}</p>
+      {points.length > 1 && <ProgressChart history={points} unit="cm" />}
+    </section>}
+    <section className="section">
+      <h2 className="section-heading">Histórico</h2>
+      {history.length ? <div className="surface record-list">{history.map(entry =>
+        <div className="record-row" key={entry.date}>
+          <div className="row between">
+            <strong>{dateLabel(entry.date)}</strong>
+            <button className="button button-ghost" onClick={() => setEditing(entry.date)}>
+              <Icon name="edit" size={17} />Editar
+            </button>
+          </div>
+          <p className="muted">{regions.flatMap(key => {
+            const value = entry[key];
+            return value === undefined ? [] : [`${measures[key]} ${display(value)} cm`];
+          }).join(' · ')}</p>
+        </div>
+      )}</div> : <p className="empty-state">Registre sua primeira medida para acompanhar a evolução em centímetros.</p>}
+    </section>
+    {editing !== null && <Modal title={current ? 'Editar medidas' : 'Registrar medidas'} close={() => setEditing(null)}>
+      <Form onSave={submit} onDone={() => setEditing(null)}>
+        <label>Data<input name="date" type="date" defaultValue={current?.date ?? today} max={today} required /></label>
+        <p className="muted">Preencha apenas as regiões que mediu, em centímetros.</p>
+        <div className="fields">{regions.map(key =>
+          <label key={key}>{measures[key]} (cm)
+            <input name={key} inputMode="decimal" defaultValue={current?.[key]} />
+          </label>
+        )}</div>
       </Form>
     </Modal>}
   </>;

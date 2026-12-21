@@ -1,3 +1,5 @@
+import type { Measurement } from './measurements';
+
 export interface MacroValues {
   kcal: number;
   carbs: number;
@@ -26,6 +28,7 @@ export interface AppState {
   meals: Meal[];
   mealPlans?: MealPlanVersion[];
   favoriteFoods?: Food[];
+  measurements?: Measurement[];
   weights: WeightEntry[];
 }
 
