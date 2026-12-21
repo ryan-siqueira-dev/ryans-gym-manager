@@ -66,16 +66,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-const portugueseWeek = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+export const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+function normalizeDayName(name: string) {
+  return name.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/-feira$/, '');
+}
+
+const portugueseWeek = dayNames.map(normalizeDayName);
 
 function normalizeWorkoutDay(entry: unknown) {
   if (!isRecord(entry) || typeof entry.dia !== 'string') {
     throw new Error('Informe o dia da semana de cada treino.');
   }
-  const dayName = entry.dia.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/-feira$/, '');
-  const day = portugueseWeek.indexOf(dayName);
+  const day = portugueseWeek.indexOf(normalizeDayName(entry.dia));
   if (day < 0) throw new Error(`Dia da semana desconhecido: ${entry.dia}.`);
-  if (entry.descanso === true) {
+  const restDay = typeof entry.tipo === 'string' && entry.tipo.trim().toLowerCase() === 'descanso';
+  if (restDay && entry.descanso === false) {
+    throw new Error(`Indique se ${entry.dia} é dia de descanso ou de treino.`);
+  }
+  if (entry.descanso === true || restDay) {
     if (entry.exercicios !== undefined && (!Array.isArray(entry.exercicios) || entry.exercicios.length)) {
       throw new Error(`Remova os exercícios do dia de descanso (${entry.dia}).`);
     }
@@ -97,7 +105,18 @@ function normalizeWorkoutDay(entry: unknown) {
   return { day, exercises };
 }
 
-function parseWorkout(value: unknown): WorkoutImport {
+function workoutEnvelope(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return isRecord(value[0]) && 'day' in value[0] ? { days: value } : { semana: value };
+  } else if (isRecord(value) && !('days' in value || 'semana' in value || 'treinos' in value)) {
+    if ('dia' in value) return { semana: [value] };
+    if ('day' in value) return { days: [value] };
+  }
+  return value;
+}
+
+function parseWorkout(input: unknown): WorkoutImport {
+  const value = workoutEnvelope(input);
   const localized = isRecord(value) && !('days' in value);
   let entries = isRecord(value) ? value.days : undefined;
   if (localized && Array.isArray(value.semana)) {
@@ -142,6 +161,30 @@ function parseWorkout(value: unknown): WorkoutImport {
     });
     return { day: entry.day, exercises };
   });
+  return { days };
+}
+
+export function parseWorkoutFiles(files: readonly { name: string; text: string }[]): WorkoutImport {
+  if (!files.length) throw new Error('Selecione pelo menos um arquivo .json.');
+  const sources = new Map<number, string>();
+  const days: WorkoutImport['days'] = [];
+  for (const file of files) {
+    try {
+      const workout = parseImport(file.text, 'workout');
+      for (const entry of workout.days) {
+        const previous = sources.get(entry.day);
+        if (previous !== undefined) {
+          const day = dayNames[entry.day];
+          throw new Error(`${day} já aparece em ${previous}. Cada dia pode aparecer uma vez.`);
+        }
+        sources.set(entry.day, file.name);
+        days.push(entry);
+      }
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new Error(`${file.name}: ${error.message}`);
+    }
+  }
   return { days };
 }
 

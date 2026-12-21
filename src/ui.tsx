@@ -66,22 +66,27 @@ export function Form({ children, onSave, onDone, action = 'Salvar' }: FormProps)
   return <form className="stack form" onSubmit={submit}>{children}{error && <p className="error" role="alert">{error}</p>}<button className="button button-primary" type="submit" disabled={pending}>{pending ? 'Aguarde…' : action}</button></form>;
 }
 
-interface ImportDialogProps {
-  close: () => void;
-  onReview: (source: string) => void;
-}
+type ImportDialogProps = { close: () => void } & (
+  | { multiple?: false; onReview: (source: string) => void }
+  | { multiple: true; onReview: (files: { name: string; text: string }[]) => void }
+);
 
-export function ImportDialog({ close, onReview }: ImportDialogProps) {
+export function ImportDialog({ close, onReview, multiple }: ImportDialogProps) {
   return <Modal title="Importar JSON" close={close}>
     <Form onDone={close} action="Revisar importação" onSave={async (data) => {
-      const file = data.get('json');
-      if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.json')) {
-        throw new Error('Selecione um arquivo .json.');
+      const files = data.getAll('json').filter((file): file is File => file instanceof File);
+      if (!files.length || files.some((file) => !file.name.toLowerCase().endsWith('.json'))) {
+        throw new Error('Selecione pelo menos um arquivo .json.');
       }
-      onReview(await file.text());
+      if (multiple) {
+        onReview(await Promise.all(files.map(async (file) => ({ name: file.name, text: await file.text() }))));
+      } else {
+        onReview(await files[0].text());
+      }
       return false;
     }}>
-      <label>Arquivo JSON<input name="json" type="file" accept=".json,application/json" required /></label>
+      <label>{multiple ? 'Arquivos JSON' : 'Arquivo JSON'}<input name="json" type="file" accept=".json,application/json" required multiple={multiple} /></label>
+      {multiple && <p className="muted">Selecione um ou mais arquivos para montar a semana. Cada dia só pode aparecer uma vez.</p>}
     </Form>
   </Modal>;
 }

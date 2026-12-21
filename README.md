@@ -60,7 +60,16 @@ Se desejar usar a estimativa por IA, configure a variável de ambiente `AI_API_K
 
 ## Importar JSON
 
-Selecione um arquivo `.json` na aba **Treino** ou **Dieta** e revise os dados antes de aplicar.
+Na aba **Treino**, selecione um ou mais arquivos `.json` para montar uma semana. Cada dia pode aparecer uma única vez no conjunto. Se houver conflito ou arquivo inválido, corrija a seleção e tente novamente. Revise os dias antes de aplicar. Na aba **Dieta**, selecione um arquivo por vez.
+
+Você pode importar um dia avulso, uma lista de dias ou uma ficha semanal. Por exemplo, esta lista programa um exercício na segunda e descanso no sábado.
+
+```json
+[
+  {"dia":"Segunda","tipo":"Push","exercicios":[{"nome":"Supino reto","series":3,"repeticoes":{"min":8,"max":10}}]},
+  {"dia":"Sábado","tipo":"Descanso","exercicios":[]}
+]
+```
 
 O treino também aceita o formato em português, com `semana`, `dia`, `exercicios`, `nome`, `series` e `repeticoes`. Indique intervalos com `{"min":8,"max":12}` e dias livres com `"descanso":true`. Dias de descanso importados substituem o treino programado nesses dias.
 

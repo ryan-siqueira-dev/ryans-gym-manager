@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dateKey, weekday, number, nutrients, totals, parseImport, uid } from '../src/core.ts';
+import { dateKey, weekday, number, nutrients, totals, parseImport, parseWorkoutFiles, uid } from '../src/core.ts';
 
 test('date keys use the calendar date in Sao Paulo', () => {
   assert.equal(dateKey(new Date('2026-12-07T01:00:00Z')), '2026-12-06');
@@ -112,4 +112,61 @@ test('imports PPL and upper/lower plans with named workouts and repetition range
     descanso: { dias: ['Segunda-feira'] },
   };
   assert.throws(() => parseImport(JSON.stringify(restConflict), 'workout'), /uma vez/i);
+});
+
+test('imports files shaped like the attached PPLUL plan, including explicit rest days', () => {
+  const plan = {
+    nome: 'Treino PPLUL',
+    treinos: [
+      { dia: 'Segunda', tipo: 'Push', exercicios: [{ nome: 'Supino reto', series: 3, repeticoes: { min: 8, max: 10 } }] },
+      { dia: 'Terça', tipo: 'Pull', exercicios: [{ nome: 'Remada', series: 3, repeticoes: { min: 8, max: 12 } }] },
+      { dia: 'Quarta', tipo: 'Legs', exercicios: [{ nome: 'Agachamento', series: 3, repeticoes: { min: 6, max: 10 } }] },
+      { dia: 'Quinta', tipo: 'Upper', exercicios: [{ nome: 'Supino inclinado', series: 2, repeticoes: { min: 8, max: 12 } }] },
+      { dia: 'Sexta', tipo: 'Lower', exercicios: [{ nome: 'Terra romeno', series: 3, repeticoes: { min: 8, max: 12 } }] },
+      { dia: 'Sábado', tipo: 'Descanso', exercicios: [] },
+      { dia: 'Domingo', tipo: 'Descanso', exercicios: [] },
+    ],
+  };
+  assert.deepEqual(parseImport(JSON.stringify(plan), 'workout').days.map(({ day, exercises }) => [day, exercises.length]),
+    [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 0], [0, 0]]);
+  assert.throws(() => parseImport(JSON.stringify({ treinos: [
+    { dia: 'Sábado', tipo: 'Descanso', exercicios: [{ nome: 'Agachamento', series: 2, repeticoes: 10 }] },
+  ] }), 'workout'), /descanso/i);
+});
+
+test('combines several named workout files and reports invalid or duplicate files', () => {
+  const first = JSON.stringify({ treinos: [
+    { dia: 'Segunda', tipo: 'Push', exercicios: [{ nome: 'Supino', series: 3, repeticoes: { min: 8, max: 10 } }] },
+  ] });
+  const second = JSON.stringify({ treinos: [
+    { dia: 'Quinta', tipo: 'Upper', exercicios: [{ nome: 'Remada', series: 2, repeticoes: { min: 10, max: 12 } }] },
+  ] });
+  assert.deepEqual(parseWorkoutFiles([
+    { name: 'push.json', text: first },
+    { name: 'upper.json', text: second },
+  ]), { days: [
+    { day: 1, exercises: [{ name: 'Supino', sets: 3, reps: '8–10' }] },
+    { day: 4, exercises: [{ name: 'Remada', sets: 2, reps: '10–12' }] },
+  ] });
+  assert.throws(() => parseWorkoutFiles([{ name: 'push.json', text: '{' }]), /push\.json/i);
+  assert.throws(() => parseWorkoutFiles([
+    { name: 'push.json', text: first },
+    { name: 'upper.json', text: JSON.stringify({ treinos: [
+      { dia: 'Segunda-feira', tipo: 'Upper', exercicios: [{ nome: 'Remada', series: 2, repeticoes: '10-12' }] },
+    ] }) },
+  ]), /segunda/i);
+});
+
+test('reads individual days and day lists without assuming empty workouts mean rest', () => {
+  const day = { dia: 'Terça-feira', tipo: ' DESCANSO ', exercicios: [] };
+  const expected = { days: [{ day: 2, exercises: [] }] };
+  for (const input of [day, [day]]) {
+    assert.deepEqual(parseImport(JSON.stringify(input), 'workout'), expected);
+  }
+  assert.throws(() => parseImport(JSON.stringify({ ...day, tipo: 'Pull' }), 'workout'), /exercício/);
+  assert.throws(() => parseImport(JSON.stringify({ ...day, descanso: false }), 'workout'), /descanso/);
+  const workout = { day: 3, exercises: [{ name: 'Remada', sets: 3, reps: 10 }] };
+  for (const input of [workout, [workout]]) {
+    assert.deepEqual(parseImport(JSON.stringify(input), 'workout'), { days: [workout] });
+  }
 });

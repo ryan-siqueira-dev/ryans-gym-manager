@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import type { AppState, Exercise, SectionProps, Series, WorkoutDay } from './types';
-import { dateLabel, display, number, parseImport, uid, weekday } from './core';
+import { dateLabel, display, number, dayNames, parseWorkoutFiles, uid, weekday } from './core';
 import { Form, Icon, ImportDialog, Modal } from './ui';
 
-const dayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
 type ExerciseDraft = Exercise;
 
@@ -254,8 +253,8 @@ export default function Workout({ state, today, save }: SectionProps) {
   const activeDay = selectedDay ?? todayWeekday;
   const exercises = state.days.find((entry) => entry.day === activeDay)?.exercises ?? [];
 
-  function startImportReview(source: string) {
-    const { days } = parseImport(source, 'workout');
+  function startImportFiles(files: { name: string; text: string }[]) {
+    const { days } = parseWorkoutFiles(files);
     setImported(days.map(({ day, exercises }) => ({
       day,
       exercises: exercises.map((exercise) => ({ ...exercise, id: uid() })),
@@ -349,7 +348,8 @@ export default function Workout({ state, today, save }: SectionProps) {
       {importing && (
         <ImportDialog
           close={() => setImporting(false)}
-          onReview={startImportReview}
+          multiple
+          onReview={startImportFiles}
         />
       )}
       {imported !== null && (
