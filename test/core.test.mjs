@@ -59,3 +59,57 @@ test('imports only daily goals from a Portuguese diet plan', () => {
     kcal: 2000, carbs: 200, protein: 140, fat: 60,
   });
 });
+
+test('imports PPL and upper/lower plans with named workouts and repetition ranges', () => {
+  // Synthetic fixture shaped like treino_ppl_upper_lower.json; no external file dependency.
+  const plan = {
+    nome: 'PPL + Upper/Lower',
+    objetivo: 'Hipertrofia',
+    dias_por_semana: 5,
+    treinos: [
+      {
+        dia: 'Segunda-feira', nome: 'Push', musculos: ['Peito', 'Ombros'],
+        exercicios: [
+          { nome: 'Supino reto', series: 3, repeticoes: '8-12' },
+          { nome: 'Elevação lateral', series: 2, repeticoes: '12-15' },
+        ],
+      },
+      {
+        dia: 'Quinta-feira', nome: 'Upper', musculos: ['Peito', 'Costas'],
+        exercicios: [{ nome: 'Remada na máquina', series: 2, repeticoes: '10-12' }],
+      },
+      {
+        dia: 'Sexta-feira', nome: 'Lower', musculos: ['Posteriores', 'Glúteos'],
+        exercicios: [{ nome: 'Stiff com halteres', series: 3, repeticoes: '8-12' }],
+      },
+    ],
+    descanso: { dias: ['Sábado', 'Domingo'], exercicios_compostos_segundos: '120-180' },
+  };
+
+  assert.deepEqual(parseImport(JSON.stringify(plan), 'workout'), { days: [
+    { day: 1, exercises: [
+      { name: 'Supino reto', sets: 3, reps: '8-12' },
+      { name: 'Elevação lateral', sets: 2, reps: '12-15' },
+    ] },
+    { day: 4, exercises: [{ name: 'Remada na máquina', sets: 2, reps: '10-12' }] },
+    { day: 5, exercises: [{ name: 'Stiff com halteres', sets: 3, reps: '8-12' }] },
+    { day: 6, exercises: [] },
+    { day: 0, exercises: [] },
+  ] });
+
+  assert.throws(() => parseImport(JSON.stringify({ treinos: [], descanso: { dias: ['Sábado', 'Domingo'] } }), 'workout'), /pelo menos um dia/i);
+  const duplicateDays = { treinos: [
+    { dia: 'segunda-feira', exercicios: [{ nome: 'Supino', series: 3, repeticoes: '8-12' }] },
+    { dia: 'Segunda', exercicios: [{ nome: 'Remada', series: 3, repeticoes: '8-12' }] },
+  ] };
+  assert.throws(() => parseImport(JSON.stringify(duplicateDays), 'workout'), /uma vez/i);
+  const invalidDay = { treinos: [
+    { dia: 'Dia de Push', exercicios: [{ nome: 'Supino', series: 3, repeticoes: '8-12' }] },
+  ] };
+  assert.throws(() => parseImport(JSON.stringify(invalidDay), 'workout'), /dia da semana desconhecido/i);
+  const restConflict = {
+    treinos: [{ dia: 'segunda-feira', exercicios: [{ nome: 'Supino', series: 3, repeticoes: '8-12' }] }],
+    descanso: { dias: ['Segunda-feira'] },
+  };
+  assert.throws(() => parseImport(JSON.stringify(restConflict), 'workout'), /uma vez/i);
+});

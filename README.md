@@ -64,6 +64,8 @@ Selecione um arquivo `.json` na aba **Treino** ou **Dieta** e revise os dados an
 
 O treino também aceita o formato em português, com `semana`, `dia`, `exercicios`, `nome`, `series` e `repeticoes`. Indique intervalos com `{"min":8,"max":12}` e dias livres com `"descanso":true`. Dias de descanso importados substituem o treino programado nesses dias.
 
+Outra opção é usar `treinos` no lugar de `semana`, com intervalos como `"repeticoes":"8-12"` e os dias livres em `"descanso":{"dias":["Sábado","Domingo"]}` na raiz do JSON. Ao confirmar, os dias livres indicados ficam sem exercícios. Dias omitidos mantêm a programação anterior. A importação salva apenas os dias, exercícios, séries e repetições.
+
 Exemplo de treino. Os dias vão de 0 (domingo) a 6 (sábado).
 
 ```json
