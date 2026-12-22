@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeMealPlan, mealTargetsForDay, suggestedFoodGrams } from '../src/meal-plan.ts';
+import { activeMealPlan, mealTargetsForDay, otherFoodAmount, portionTargetForMeal, suggestedFoodGrams } from '../src/meal-plan.ts';
 
 const today = '2026-12-10';
 const tomorrow = '2026-12-11';
@@ -50,6 +50,20 @@ test('an open meal already over its share leaves only the daily balance for othe
   for (const slot of slots.slice(1)) assert.equal(targets[slot.id].carbs, 20);
 });
 
+test('portion target excludes the selected meal from allocation and keeps other open meals', () => {
+  const meals = [entry('1', 80, 'open'), entry('3', 40, 'completed'), entry('4', 90, 'open')];
+
+  const target = portionTargetForMeal(slots, meals, goal, '4');
+
+  assert.equal(target?.carbs, 40);
+  assert.equal(mealTargetsForDay(slots, meals, goal)['4'].carbs, 90);
+});
+
+test('portion target is unavailable without a goal or with fewer than two planned meals', () => {
+  assert.equal(portionTargetForMeal(slots, [], undefined, '1'), undefined);
+  assert.equal(portionTargetForMeal([slots[0]], [], goal, '1'), undefined);
+});
+
 test('suggests grams using the selected macro and the other items in the editor', () => {
   const per100 = { carbs: 20, protein: 10, fat: 0 };
   assert.equal(suggestedFoodGrams(per100, 'carbs', 50, 20), 150);
@@ -57,6 +71,57 @@ test('suggests grams using the selected macro and the other items in the editor'
   assert.equal(suggestedFoodGrams(per100, 'carbs', 20, 21), 0);
   assert.equal(suggestedFoodGrams(per100, 'fat', 20, 0), undefined);
   assert.equal(suggestedFoodGrams({}, 'carbs', 50, 0), undefined);
+});
+
+test('other food amount excludes the selected or review-needed draft and combines with the suggested portion', () => {
+  const foods = [
+    { id: 'selected', carbs: '12' },
+    { id: 'existing', carbs: '20' },
+    { id: 'second', carbs: '0' },
+    { id: 'unreviewed', carbs: '40', needsReview: true },
+  ];
+
+  const other = otherFoodAmount(foods, 'selected', 'carbs');
+
+  assert.equal(other, 20);
+  assert.equal(suggestedFoodGrams({ carbs: 20 }, 'carbs', 80, other), 300);
+});
+
+test('suggestion stays stable after applying 300 g and changing the selected draft', () => {
+  const meals = [
+    entry('1', 20, 'completed'), entry('2', 0, 'skipped'), entry('3', 70, 'completed'),
+    entry('extra', 30), entry('4', 100, 'open'),
+  ];
+  const target = portionTargetForMeal(slots, meals, goal, '4');
+  const foods = [
+    { id: 'selected', carbs: '80' },
+    { id: 'other', carbs: '20' },
+  ];
+  const suggest = () => suggestedFoodGrams(
+    { carbs: 20 }, 'carbs', target.carbs, otherFoodAmount(foods, 'selected', 'carbs'),
+  );
+
+  assert.equal(target.carbs, 80);
+  assert.equal(suggest(), 300);
+  foods[0].carbs = '60';
+  assert.equal(suggest(), 300);
+  foods[1].carbs = '40';
+  assert.equal(suggest(), 200);
+  foods[1].carbs = '80';
+  assert.equal(suggest(), 0);
+});
+
+test('other food amount supports excess and repeated drafts without counting the selected draft', () => {
+  const foods = [
+    { id: 'selected', carbs: '15' },
+    { id: 'other-large', carbs: '110' },
+    { id: 'other-small', carbs: '10' },
+  ];
+
+  const other = otherFoodAmount(foods, 'selected', 'carbs');
+
+  assert.equal(other, 120);
+  assert.equal(suggestedFoodGrams({ carbs: 20 }, 'carbs', 100, other), 0);
 });
 
 test('adding one food keeps the assigned target stable until the meal is closed', () => {

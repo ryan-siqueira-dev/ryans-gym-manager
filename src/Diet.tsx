@@ -8,7 +8,7 @@ import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrie
 import FoodLabelPhoto from './FoodLabelPhoto';
 import BarcodeReader from './BarcodeReader';
 import FixedMeals from './FixedMeals';
-import { activeMealPlan, mealTargetsForDay, suggestedFoodGrams } from './meal-plan';
+import { activeMealPlan, otherFoodAmount, portionTargetForMeal, suggestedFoodGrams } from './meal-plan';
 
 type DietModal = 'goal' | 'meal' | 'import' | null;
 
@@ -38,6 +38,7 @@ interface NutritionEstimate extends MacroValues {
 }
 
 const macroFields: Array<{ key: keyof MacroValues; label: string; unit: string }> = nutrients;
+const portionMacros = macroFields.filter(({ key }) => key !== 'kcal');
 const lookingUpProduct = 'Buscando produto…';
 const analyzingPhoto = 'Analisando a foto com Gemini…';
 
@@ -221,39 +222,37 @@ function PortionSuggestion({ food, foods, catalogFood, target, onApply }: {
   food: FoodDraft;
   foods: FoodDraft[];
   catalogFood?: CatalogFood;
-  target: MacroValues;
+  target: Partial<MacroValues>;
   onApply: (grams: number, per100: Partial<MacroValues>) => void;
 }) {
   const [macro, setMacro] = useState<keyof MacroValues>('carbs');
-  const macros = macroFields.filter(({ key }) => key !== 'kcal');
-  const label = macros.find(({ key }) => key === macro)!.label.toLowerCase();
+  const label = portionMacros.find(({ key }) => key === macro)!.label.toLowerCase();
+  const mealGoal = target[macro];
   const per100: Partial<MacroValues> = { ...(food.per100 ?? catalogFood?.per100) };
   const grams = number(food.grams);
   for (const { key } of macroFields) {
     const amount = number(food[key]);
     if (per100[key] === undefined && grams > 0 && amount >= 0) per100[key] = amount * 100 / grams;
   }
-  const consumed = foods.reduce((sum, other) => {
-    const amount = number(other[macro]);
-    return sum + (other.id !== food.id && !other.needsReview && amount > 0 ? amount : 0);
-  }, 0);
-  const suggested = suggestedFoodGrams(per100, macro, target[macro], consumed);
+  const consumed = otherFoodAmount(foods, food.id, macro);
+  const suggested = mealGoal === undefined ? undefined : suggestedFoodGrams(per100, macro, mealGoal, consumed);
   const portion = suggested === undefined ? undefined : Math.round(suggested * 10) / 10;
 
   return <div className="stack">
     <label className="field">
       <span>Macro para calcular a sugestão</span>
       <select value={macro} onChange={(event) => setMacro(event.currentTarget.value as keyof MacroValues)}>
-        {macros.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        {portionMacros.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
       </select>
     </label>
-    {portion === undefined ? <p className="muted">{per100[macro] === 0
+    {mealGoal === undefined ? <p className="muted">Informe a meta de {label} desta refeição para calcular a porção.</p>
+      : portion === undefined ? <p className="muted">{per100[macro] === 0
       ? `Este alimento tem 0 g de ${label}.`
       : `Informe a quantidade de ${label} do alimento para calcular a porção.`}</p>
       : portion === 0 ? <p className="muted">O saldo de {label} desta refeição já foi coberto.</p>
       : <>
-        <p><strong>{display(portion)} g de {food.name}</strong> para atingir a meta de {label}.</p>
-        <p className="muted">{macros.map(({ key, label }) => {
+        <p><strong>{display(portion)} g de {food.name}</strong> para completar a meta de {display(mealGoal)} g de {label} desta refeição.</p>
+        <p className="muted">{portionMacros.map(({ key, label }) => {
           const amount = per100[key];
           return `${label} · ${amount === undefined ? 'sem dados' : display(amount * portion / 100) + ' g'}`;
         }).join(' · ')}</p>
@@ -262,10 +261,10 @@ function PortionSuggestion({ food, foods, catalogFood, target, onApply }: {
   </div>;
 }
 
-function MealEditor({ meal, plannedMeal, target, today, state, save, close }: {
+function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, close }: {
   meal?: Meal;
   plannedMeal?: PlannedMeal;
-  target?: MacroValues;
+  portionTarget?: MacroValues;
   today: string;
   state: AppState;
   save: (next: AppState) => Promise<boolean>;
@@ -273,6 +272,15 @@ function MealEditor({ meal, plannedMeal, target, today, state, save, close }: {
 }) {
   const [name, setName] = useState(meal?.name ?? plannedMeal?.name ?? 'Café da manhã');
   const [foods, setFoods] = useState<FoodDraft[]>(() => meal?.items.length ? meal.items.map(toDraft) : [toDraft()]);
+  const [manualTargets, setManualTargets] = useState(emptyMacros);
+  const useManualTargets = Boolean(plannedMeal && !portionTarget);
+  const suggestionTarget: Partial<MacroValues> = portionTarget ?? {};
+  if (useManualTargets) {
+    for (const { key } of portionMacros) {
+      const amount = number(manualTargets[key]);
+      if (amount >= 0) suggestionTarget[key] = amount;
+    }
+  }
   const deletingMeal = Boolean(meal && foods.length === 0);
   const requestIds = useRef(new Map<string, number>());
   const alive = useRef(true);
@@ -540,6 +548,17 @@ function MealEditor({ meal, plannedMeal, target, today, state, save, close }: {
             {['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'].map((label) => <option key={label}>{label}</option>)}
           </select>
         </label>}
+        {useManualTargets && !deletingMeal && <fieldset className="surface fields">
+          <legend>Metas desta refeição para sugerir porções</legend>
+          {portionMacros.map(({ key, label, unit }) => <Field
+            key={key}
+            label={`${label} (${unit})`}
+            name={`meal-target-${key}`}
+            value={manualTargets[key]}
+            required={false}
+            onChange={(value) => setManualTargets((current) => ({ ...current, [key]: value }))}
+          />)}
+        </fieldset>}
         <div className="stack">
           {foods.map((food, index) => {
             const selected = foodCatalog.find(({ id }) => id === food.catalogId);
@@ -583,7 +602,7 @@ function MealEditor({ meal, plannedMeal, target, today, state, save, close }: {
                   {results.map((entry) => <li key={entry.id}><button className="button button-secondary" type="button" onClick={() => selectCatalogFood(food.id, entry)}>{entry.name} · {entry.sourceName ?? 'TBCA'}</button></li>)}
                 </ul>}
                 <Field label="Quantidade em gramas" name={`grams-${food.id}`} value={food.grams} onChange={(value) => updateFood(food.id, 'grams', value)} />
-                {target && <PortionSuggestion food={food} foods={foods} catalogFood={selected} target={target} onApply={(grams, per100) => {
+                {plannedMeal && <PortionSuggestion food={food} foods={foods} catalogFood={selected} target={suggestionTarget} onApply={(grams, per100) => {
                   invalidate(food.id);
                   setFoods((current) => current.map((item) => item.id === food.id ? {
                     ...item, grams: String(grams), per100, ...portionFields(per100, grams),
@@ -630,9 +649,9 @@ export default function Diet({ state, today, save }: SectionProps) {
   const mealsToday = state.meals.filter((meal) => meal.date === today);
   const meals = mealsToday.filter((meal) => !meal.planMealId);
   const plannedMeals = activeMealPlan(state.mealPlans ?? [], today)?.meals ?? [];
-  const editorTarget = editingPlannedMeal && goal ? mealTargetsForDay(
-    plannedMeals, mealsToday.filter((meal) => meal.planMealId !== editingPlannedMeal.id), goal,
-  )[editingPlannedMeal.id] : undefined;
+  const editorPortionTarget = editingPlannedMeal
+    ? portionTargetForMeal(plannedMeals, mealsToday, goal, editingPlannedMeal.id)
+    : undefined;
   const total = totals(mealsToday);
   const history = [...state.meals].filter((meal) => meal.date < today).sort((a, b) => b.date.localeCompare(a.date));
 
@@ -762,7 +781,7 @@ export default function Diet({ state, today, save }: SectionProps) {
     <div className="stack">
       {content}
       {modal === 'goal' && <GoalEditor initial={goalEditor?.initial ?? goal} imported={goalEditor?.imported ?? false} today={today} state={state} save={save} close={() => setModal(null)} />}
-      {modal === 'meal' && <MealEditor key={editingMeal?.id ?? editingPlannedMeal?.id ?? 'new'} meal={editingMeal} plannedMeal={editingPlannedMeal} target={editorTarget} today={today} state={state} save={save} close={() => setModal(null)} />}
+      {modal === 'meal' && <MealEditor key={editingMeal?.id ?? editingPlannedMeal?.id ?? 'new'} meal={editingMeal} plannedMeal={editingPlannedMeal} portionTarget={editorPortionTarget} today={today} state={state} save={save} close={() => setModal(null)} />}
       {modal === 'import' && <ImportDialog close={() => setModal(null)} onReview={(source) => {
         const imported = parseImport(source, 'goals');
         setGoalEditor({ initial: imported, imported: true });

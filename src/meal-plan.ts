@@ -1,5 +1,5 @@
 import type { Goal, MacroValues, Meal, MealPlanVersion, PlannedMeal } from './types.ts';
-import { totals } from './core.ts';
+import { number, totals } from './core.ts';
 
 const macroKeys: (keyof MacroValues)[] = ['kcal', 'carbs', 'protein', 'fat'];
 
@@ -62,6 +62,33 @@ export function mealTargetsForDay(
     target[key] = allocatedByMacro[key].get(id) ?? 0;
     return target;
   }, { kcal: 0, carbs: 0, protein: 0, fat: 0 } as MacroValues)]));
+}
+
+export function portionTargetForMeal(
+  plannedMeals: readonly PlannedMeal[],
+  mealsToday: readonly Meal[],
+  goal: MacroValues | undefined,
+  planMealId: string,
+): MacroValues | undefined {
+  if (!goal || plannedMeals.length < 2) return undefined;
+  // The saved portion would set a floor on this meal's allocation and prevent reductions.
+  // Count this meal only through the live editor values below.
+  const otherMeals = mealsToday.filter((meal) => meal.planMealId !== planMealId);
+  return mealTargetsForDay(plannedMeals, otherMeals, goal)[planMealId];
+}
+
+type PortionDraft = { id: string; needsReview?: boolean } & Partial<Record<keyof MacroValues, string>>;
+
+export function otherFoodAmount(
+  foods: readonly PortionDraft[],
+  selectedId: string,
+  macro: keyof MacroValues,
+): number {
+  return foods.reduce((sum, food) => {
+    if (food.id === selectedId || food.needsReview) return sum;
+    const amount = number(food[macro]);
+    return amount > 0 ? sum + amount : sum;
+  }, 0);
 }
 
 export function suggestedFoodGrams(
