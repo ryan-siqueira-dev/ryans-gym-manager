@@ -1,15 +1,19 @@
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  readonly status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 
-export async function api<T>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal, account?: string): Promise<T> {
   const response = await fetch('/api/' + path, {
     method,
     signal,
+    body: data === undefined ? undefined : JSON.stringify(data),
     cache: 'no-store',
-    ...(data === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+    headers: { ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(account ? { 'X-Gym-Account': encodeURIComponent(account) } : {}) },
   });
   if (response.status === 204) return undefined as T;
   const result = await response.json();

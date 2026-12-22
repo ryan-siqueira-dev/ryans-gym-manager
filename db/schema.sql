@@ -21,6 +21,32 @@ CREATE TABLE IF NOT EXISTS ryansgym.user_state (
   revision INTEGER NOT NULL CHECK (revision >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS ryansgym.push_subscriptions (
+  user_id BIGINT PRIMARY KEY REFERENCES ryansgym.users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  subscription_json JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ryansgym.notification_preferences (
+  user_id BIGINT PRIMARY KEY REFERENCES ryansgym.users(id) ON DELETE CASCADE,
+  settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ryansgym.notification_deliveries (
+  user_id BIGINT NOT NULL REFERENCES ryansgym.users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  delivery_date TEXT NOT NULL,
+  PRIMARY KEY (user_id, category, delivery_date)
+);
+
+CREATE TABLE IF NOT EXISTS ryansgym.notification_conflicts (
+  user_id BIGINT PRIMARY KEY REFERENCES ryansgym.users(id) ON DELETE CASCADE,
+  pending BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 REVOKE ALL ON SCHEMA ryansgym FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON ALL TABLES IN SCHEMA ryansgym FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA ryansgym FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA ryansgym FROM PUBLIC, anon, authenticated;

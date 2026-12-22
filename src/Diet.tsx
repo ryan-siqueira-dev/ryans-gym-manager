@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppState, BarcodeProduct, Food, FoodLabelAnalysis, Goal, MacroValues, Meal, PlannedMeal, SectionProps } from './types';
 import { Form, ImportDialog, Icon, Modal } from './ui';
 import { dateLabel, display, nutrients, number, parseImport, totals, uid } from './core';
-import { api } from './api';
+import { api, ApiError } from './api';
+import { cachedBarcodeProduct, cacheBarcodeProduct } from './barcode-cache';
+import { accountKey, useDraft } from './draft';
 import { foodCatalog, type CatalogFood } from './food-data';
 import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from './food-search';
 import FoodLabelPhoto from './FoodLabelPhoto';
@@ -18,6 +20,7 @@ interface FoodDraft {
   grams: string;
   catalogId?: string;
   barcode?: string;
+  barcodePending?: boolean;
   manualBarcode?: boolean;
   openFoodFacts?: boolean;
   fromPhoto?: boolean;
@@ -116,7 +119,7 @@ function GoalEditor({ initial, imported, today, state, save, close }: {
   save: (next: AppState) => Promise<boolean>;
   close: () => void;
 }) {
-  const [values, setValues] = useState(() => valuesFromGoal(initial));
+  const [values, setValues] = useDraft<Record<keyof MacroValues, string>>(`diet:goal:${today}`, valuesFromGoal(initial));
   const [error, setError] = useState('');
   return (
     <Modal title={imported ? 'Revisar metas importadas' : 'Metas diárias'} close={close}>
@@ -153,13 +156,14 @@ function toDraft(food?: Food): FoodDraft {
     source: food?.source,
     sourceUrl: food?.catalogId?.match(/^usda:[0-9]+$/) ? `https://fdc.nal.usda.gov/food-details/${food.catalogId.slice(5)}/nutrients`
       : food?.source === 'open-food-facts' && food.barcode?.match(/^(?:[0-9]{8}|[0-9]{12,14})$/) ? `https://world.openfoodfacts.org/product/${food.barcode}` : undefined,
-    per100: food?.per100 ?? (food && (food.barcode || food.catalogId?.startsWith('usda:')) ? foodPer100(food) : undefined),
-    kcal: food ? String(food.kcal) : '',
-    carbs: food ? String(food.carbs) : '',
-    protein: food ? String(food.protein) : '',
-    fat: food ? String(food.fat) : '',
-    needsReview: false,
-    status: '',
+    per100: food?.per100 ?? (food && !food.barcodePending && (food.barcode || food.catalogId?.startsWith('usda:')) ? foodPer100(food) : undefined),
+    kcal: food && !food.needsReview ? String(food.kcal) : '',
+    carbs: food && !food.needsReview ? String(food.carbs) : '',
+    protein: food && !food.needsReview ? String(food.protein) : '',
+    fat: food && !food.needsReview ? String(food.fat) : '',
+    barcodePending: food?.barcodePending,
+    needsReview: food?.needsReview ?? false,
+    status: food?.barcodePending ? 'Consulta do produto pendente. Os valores não entram nos totais.' : food?.needsReview ? 'Confira os valores nutricionais antes de salvar.' : '',
   };
 }
 
@@ -168,29 +172,30 @@ function toFood(draft: FoodDraft): Food {
   if (!draft.name.trim() || !Number.isFinite(grams) || grams <= 0) {
     throw new Error('Informe o alimento e a quantidade em gramas.');
   }
-  if (draft.needsReview) {
+  if (draft.needsReview && !draft.barcodePending) {
     throw new Error('Atualize ou confira os valores nutricionais após mudar o alimento ou a porção.');
   }
-  if (Object.values({ kcal: draft.kcal, carbs: draft.carbs, protein: draft.protein, fat: draft.fat }).some((value) => !value.trim())) {
+  if (!draft.barcodePending && Object.values({ kcal: draft.kcal, carbs: draft.carbs, protein: draft.protein, fat: draft.fat }).some((value) => !value.trim())) {
     throw new Error('Selecione um alimento da tabela ou informe os valores nutricionais manualmente.');
   }
-  const macros = parseMacros({
+  const macros = draft.barcodePending ? emptyMacrosNumeric : parseMacros({
     kcal: draft.kcal,
     carbs: draft.carbs,
     protein: draft.protein,
     fat: draft.fat,
   });
-  const per100 = draft.per100;
   return {
     name: draft.name.trim(), grams, ...macros,
     ...(draft.catalogId ? { catalogId: draft.catalogId } : {}),
     ...(draft.barcode ? { barcode: draft.barcode } : {}),
+    ...(draft.barcodePending ? { barcodePending: true, needsReview: true } : {}),
     ...(draft.per100 ? { per100: draft.per100 } : {}),
     ...(draft.source ? { source: draft.source } : {}),
   };
 }
 
 const emptyMacros = { kcal: '', carbs: '', protein: '', fat: '' };
+const emptyMacrosNumeric = { kcal: 0, carbs: 0, protein: 0, fat: 0 };
 
 function foodPer100({ kcal, carbs, protein, fat, grams, per100 }: Food): Partial<MacroValues> {
   return per100 ?? { kcal: kcal * 100 / grams, carbs: carbs * 100 / grams, protein: protein * 100 / grams, fat: fat * 100 / grams };
@@ -207,7 +212,7 @@ function applyCatalogFood(food: FoodDraft, entry: CatalogFood): FoodDraft {
     ...food,
     name: entry.name,
     catalogId: entry.id,
-    barcode: undefined,
+    barcode: undefined, barcodePending: false,
     fromPhoto: undefined,
     sourceUrl: entry.sourceUrl,
     source: undefined,
@@ -270,9 +275,10 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
   save: (next: AppState) => Promise<boolean>;
   close: () => void;
 }) {
-  const [name, setName] = useState(meal?.name ?? plannedMeal?.name ?? 'Café da manhã');
-  const [foods, setFoods] = useState<FoodDraft[]>(() => meal?.items.length ? meal.items.map(toDraft) : [toDraft()]);
-  const [manualTargets, setManualTargets] = useState(emptyMacros);
+  const draftKey = meal?.id ?? plannedMeal?.id ?? 'new';
+  const [name, setName] = useDraft<string>(`diet:meal:${draftKey}:name`, meal?.name ?? plannedMeal?.name ?? 'Café da manhã');
+  const [foods, setFoods] = useDraft<FoodDraft[]>(`diet:meal:${draftKey}:foods`, meal?.items.length ? meal.items.map(toDraft) : [toDraft()]);
+  const [manualTargets, setManualTargets] = useDraft<Record<keyof MacroValues, string>>(`diet:meal:${draftKey}:targets`, emptyMacros);
   const useManualTargets = Boolean(plannedMeal && !portionTarget);
   const suggestionTarget: Partial<MacroValues> = portionTarget ?? {};
   if (useManualTargets) {
@@ -293,6 +299,18 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
   const saving = useRef(false);
   const favorites = state.favoriteFoods ?? [];
   useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => {
+    if (!foods.some(food => [lookingUpProduct, analyzingPhoto, 'Calculando estimativa…'].includes(food.status))) return;
+    setFoods((current) => current.map((food) => {
+      if (![lookingUpProduct, analyzingPhoto, 'Calculando estimativa…'].includes(food.status)) return food;
+      return {
+        ...food,
+        name: food.name || (food.barcode ? `Produto ${food.barcode}` : ''),
+        status: food.status === lookingUpProduct ? 'A consulta será retomada quando houver conexão.' : '',
+        barcodePending: food.status === lookingUpProduct && food.barcode ? true : food.barcodePending,
+      };
+    }));
+  }, []);
 
   function invalidate(id: string) {
     requestIds.current.set(id, (requestIds.current.get(id) ?? 0) + 1);
@@ -307,7 +325,8 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
       const priorStatus = !preservingRequest && [...pending, 'Calculando estimativa…'].includes(food.status) ? '' : food.status;
       if (key === 'name' || key === 'grams') {
         if (food[key] === value) return { ...food, status: priorStatus };
-        if (key === 'name' && (food.fromPhoto || food.barcode)) return { ...food, name: value, status: priorStatus };
+        if (key === 'name' && (food.fromPhoto || food.barcode)) return { ...food, name: value, barcodePending: false, needsReview: food.barcodePending || food.needsReview, status: priorStatus };
+        if (key === 'grams' && food.barcodePending) return { ...food, grams: value };
         if (key === 'grams' && food.per100) {
           return { ...food, grams: value, ...portionFields(food.per100, number(value)), needsReview: false, status: preservingRequest ? priorStatus : '' };
         }
@@ -332,14 +351,14 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
         };
       }
       if (key === 'kcal' || key === 'carbs' || key === 'protein' || key === 'fat') {
-        const next = { ...food, [key]: value, source: undefined, sourceUrl: undefined };
+        const next = { ...food, [key]: value, source: undefined, sourceUrl: undefined, barcodePending: false };
         if (food.per100) {
           const grams = number(food.grams);
           const amount = value.trim() ? number(value) : NaN;
           next.per100 = { ...food.per100, [key]: grams > 0 && Number.isFinite(amount) && amount >= 0 ? amount * 100 / grams : undefined };
         }
         const complete = macroFields.every(({ key }) => next[key].trim() !== '');
-        return { ...next, needsReview: complete ? false : food.needsReview, status: complete ? 'Valores preenchidos para esta porção.' : priorStatus };
+        return { ...next, needsReview: !complete, status: complete ? 'Valores preenchidos para esta porção.' : priorStatus };
       }
       return { ...food, [key]: value };
     }));
@@ -360,16 +379,33 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
     }
 
     invalidate(id);
+    const cached = cachedBarcodeProduct(barcode);
+    if (cached) {
+      const complete = macroFields.every(({ key }) => cached.per100?.[key] !== undefined);
+      setFoods((current) => current.map((food) => food.id === id ? {
+        ...food, barcodePending: false, catalogId: undefined, sourceUrl: undefined, name: cached.name || food.name, barcode: cached.barcode || barcode,
+        manualBarcode: Object.keys(cached.per100 ?? {}).length < macroFields.length,
+        openFoodFacts: true, source: 'open-food-facts', per100: cached.per100 ?? {},
+        ...portionFields(cached.per100 ?? {}, number(food.grams)), needsReview: !complete,
+        status: complete ? 'Produto carregado do cache. Confira os valores antes de salvar.' : 'Produto carregado do cache com dados incompletos. Complete os valores do rótulo.',
+      } : food));
+      return;
+    }
+
     const requestId = requestIds.current.get(id);
+    const owner = accountKey();
     setFoods((current) => current.map((food) => food.id === id ? {
       ...food,
-      name: '', barcode, catalogId: undefined, manualBarcode: false, fromPhoto: undefined, openFoodFacts: false, source: undefined, sourceUrl: undefined, per100: undefined,
+      name: '', barcode, barcodePending: false, catalogId: undefined, manualBarcode: false, fromPhoto: undefined, openFoodFacts: false, source: undefined, sourceUrl: undefined, per100: undefined,
       ...emptyMacros, needsReview: false, status: lookingUpProduct,
     } : food));
     try {
       const product = await api<BarcodeProduct>('food-products/' + encodeURIComponent(barcode));
+      if (owner !== accountKey()) return;
+      cacheBarcodeProduct(product, owner);
       if (!alive.current || requestIds.current.get(id) !== requestId) return;
-      setFoods((current) => current.map((food) => food.id === id ? {
+      const complete = macroFields.every(({ key }) => product.per100?.[key] !== undefined);
+      setFoods((current) => current.map((food) => food.id === id && food.status === lookingUpProduct && food.barcode === barcode ? {
         ...food,
         name: product.name || food.name,
         catalogId: undefined,
@@ -379,23 +415,32 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
         source: 'open-food-facts',
         per100: product.per100 ?? {},
         ...portionFields(product.per100 ?? {}, number(food.grams)),
-        needsReview: false,
-        status: 'Confira os valores e complete os campos em branco pelo rótulo.',
+        needsReview: !complete,
+        status: complete ? 'Confira os valores antes de salvar.' : 'Produto encontrado com dados incompletos. Complete os valores do rótulo.',
       } : food));
     } catch (reason) {
       if (!alive.current || requestIds.current.get(id) !== requestId) return;
-      const message = reason instanceof Error ? reason.message : 'Não foi possível consultar o produto.';
-      setFoods((current) => current.map((food) => food.id === id ? {
+      const message = reason instanceof ApiError ? reason.message : 'Não foi possível consultar agora.';
+      const missing = reason instanceof ApiError && reason.status === 404;
+      setFoods((current) => current.map((food) => food.id === id && food.status === lookingUpProduct && food.barcode === barcode ? {
         ...food,
+        name: food.name || `Produto ${barcode}`,
+        ...emptyMacros,
         manualBarcode: true,
         openFoodFacts: false,
         source: undefined,
-        status: `Código ${barcode} identificado. ${message} Você pode preencher os dados pelo rótulo.`,
+        barcodePending: !missing,
+        needsReview: true,
+        status: missing ? `O código ${barcode} não foi encontrado. Confira o rótulo e informe os valores manualmente.` : `Código ${barcode} identificado. ${message} O produto será consultado quando houver conexão.`,
       } : food));
     }
   }
 
   async function analyzePhoto(id: string, image: string) {
+    if (!navigator.onLine) {
+      updateFood(id, 'status', 'A análise da foto exige conexão. Informe os valores do rótulo manualmente.');
+      return;
+    }
     invalidate(id);
     const requestId = requestIds.current.get(id);
     updateFood(id, 'status', analyzingPhoto);
@@ -466,6 +511,10 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
       updateFood(food.id, 'status', 'Informe o alimento e a quantidade em gramas.');
       return;
     }
+    if (!navigator.onLine) {
+      updateFood(food.id, 'status', 'A estimativa por IA exige conexão. Use o catálogo local ou informe os valores manualmente.');
+      return;
+    }
     const requestId = (requestIds.current.get(food.id) ?? 0) + 1;
     requestIds.current.set(food.id, requestId);
     updateFood(food.id, 'status', 'Calculando estimativa…');
@@ -530,7 +579,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
             };
             if (!nextMeal.name) throw new Error('Informe o nome da refeição.');
             setError('');
-            const nextFavorites = items.reduce((current, item) => item.barcode ? upsertFavoriteFood(current, item) : current, favorites);
+            const nextFavorites = items.reduce((current, item) => item.barcode && !item.barcodePending && !item.needsReview ? upsertFavoriteFood(current, item) : current, favorites);
             const saved = await save({ ...state, meals: [...state.meals.filter((entry) => entry.id !== nextMeal.id), nextMeal], favoriteFoods: nextFavorites });
             if (saved) alive.current = false;
             return saved;
@@ -565,7 +614,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
             const results = !selected && !food.barcode && !food.per100 && food.name.trim().length >= 2
               ? findFoods(foodCatalog, food.name) : [];
             let validFavorite: Food | undefined;
-            try { validFavorite = toFood(food); } catch { /* The draft is incomplete. */ }
+            try { if (!food.barcodePending && !food.needsReview) validFavorite = toFood(food); } catch { /* The draft is incomplete. */ }
             return (
               <fieldset className="surface stack" key={food.id}>
                 <legend>Alimento {index + 1}</legend>
@@ -577,7 +626,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
                     setFavoritesFor(undefined);
                     setReader(reader === food.id ? undefined : food.id);
                   }}>Ler código de barras</button>
-                  <button type="button" className="button button-secondary" aria-expanded={photoFor === food.id} onClick={() => {
+                  <button type="button" className="button button-secondary" aria-expanded={photoFor === food.id} disabled={!navigator.onLine} onClick={() => {
                     setReader(undefined);
                     setFavoritesFor(undefined);
                     setPhotoFor(photoFor === food.id ? undefined : food.id);
@@ -609,7 +658,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
                     needsReview: false, status: 'Porção atualizada pela sugestão.',
                   } : item));
                 }} />}
-                {food.status && <p className="muted" role="status">{food.status}</p>}
+                {(food.status || food.barcodePending || food.needsReview) && <p className="muted" role="status">{food.status || (food.barcodePending ? 'Consulta do produto pendente. Os valores não entram nos totais.' : 'Confira os valores nutricionais antes de salvar.')}</p>}
                 {(food.barcode && food.openFoodFacts || food.sourceUrl || selected) && <small><a href={food.sourceUrl || (food.barcode && food.openFoodFacts ? `https://world.openfoodfacts.org/product/${food.barcode}` : selected?.sourceUrl)} target="_blank" rel="noreferrer">
                   {food.barcode ? 'Fonte: Open Food Facts' : food.catalogId?.startsWith('usda:') ? 'Fonte: USDA FoodData Central' : `Fonte: ${selected?.sourceName ?? 'TBCA'}`}
                 </a></small>}
@@ -619,7 +668,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
                   <details className="manual-food" open={food.fromPhoto || food.manualBarcode || undefined}>
                     <summary>{food.per100 ? 'Revisar valores nutricionais' : 'Informar valores manualmente'}</summary>
                     <MacroInputs values={food} required={false} onChange={(key, value) => updateFood(food.id, key, value)} />
-                    <button className="button button-ghost" type="button" disabled={food.status === 'Calculando estimativa…'} onClick={() => void estimate(food)}>Estimar com IA</button>
+                    <button className="button button-ghost" type="button" disabled={!navigator.onLine || food.status === 'Calculando estimativa…'} onClick={() => void estimate(food)}>Estimar com IA</button>
                   </details>
                 </>}
                 {validFavorite && <button type="button" className="button button-ghost" disabled={savingFavorite || food.status === analyzingPhoto}
@@ -642,13 +691,15 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
 }
 
 export default function Diet({ state, today, save }: SectionProps) {
-  const [modal, setModal] = useState<DietModal>(null);
-  const [editingMeal, setEditingMeal] = useState<Meal | undefined>();
-  const [editingPlannedMeal, setEditingPlannedMeal] = useState<PlannedMeal | undefined>();
+  const [modal, setModal] = useDraft<DietModal>('view:diet:modal', null);
+  const [editingMealId, setEditingMealId] = useDraft<string | undefined>('view:diet:meal', undefined);
+  const [editingPlannedMealId, setEditingPlannedMealId] = useDraft<string | undefined>('view:diet:planned-meal', undefined);
   const goal = currentGoal(state.goals, today);
   const mealsToday = state.meals.filter((meal) => meal.date === today);
   const meals = mealsToday.filter((meal) => !meal.planMealId);
   const plannedMeals = activeMealPlan(state.mealPlans ?? [], today)?.meals ?? [];
+  const editingMeal = editingMealId ? state.meals.find((meal) => meal.id === editingMealId) : undefined;
+  const editingPlannedMeal = editingPlannedMealId ? plannedMeals.find((meal) => meal.id === editingPlannedMealId) : undefined;
   const editorPortionTarget = editingPlannedMeal
     ? portionTargetForMeal(plannedMeals, mealsToday, goal, editingPlannedMeal.id)
     : undefined;
@@ -656,8 +707,8 @@ export default function Diet({ state, today, save }: SectionProps) {
   const history = [...state.meals].filter((meal) => meal.date < today).sort((a, b) => b.date.localeCompare(a.date));
 
   function openMeal(meal?: Meal, plannedMeal?: PlannedMeal) {
-    setEditingMeal(meal);
-    setEditingPlannedMeal(plannedMeal);
+    setEditingMealId(meal?.id);
+    setEditingPlannedMealId(plannedMeal?.id);
     setModal('meal');
   }
 
@@ -666,7 +717,7 @@ export default function Diet({ state, today, save }: SectionProps) {
     setModal('goal');
   }
 
-  const [goalEditor, setGoalEditor] = useState<{ initial?: Goal | MacroValues; imported: boolean }>();
+  const [goalEditor, setGoalEditor] = useDraft<{ initial?: Goal | MacroValues; imported: boolean } | undefined>('view:diet:goal-editor', undefined);
 
   const content: ReactNode = (
     <>
@@ -736,7 +787,7 @@ export default function Diet({ state, today, save }: SectionProps) {
                   <div className="between row">
                     <div>
                       <h3>{meal.name}</h3>
-                      <p className="muted">{meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
+                      <p className="muted">{meal.items.map((item) => `${item.name} · ${display(item.grams)} g${item.barcodePending ? ' · consulta pendente' : item.needsReview ? ' · revisar valores' : ''}`).join(', ')}</p>
                     </div>
                     <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name}`}><Icon name="edit" /></button>
                   </div>
@@ -764,7 +815,7 @@ export default function Diet({ state, today, save }: SectionProps) {
                 <div className="between row">
                   <div>
                     <h3>{meal.name}</h3>
-                    <p className="muted">{dateLabel(meal.date)} · {meal.status === 'skipped' && 'Pulada'}{meal.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p>
+                    <p className="muted">{dateLabel(meal.date)} · {meal.status === 'skipped' && 'Pulada'}{meal.items.map((item) => `${item.name} · ${display(item.grams)} g${item.barcodePending ? ' · consulta pendente' : item.needsReview ? ' · revisar valores' : ''}`).join(', ')}</p>
                   </div>
                   {meal.status !== 'skipped' && <button className="button button-ghost" type="button" onClick={() => openMeal(meal)} aria-label={`Editar ${meal.name} de ${dateLabel(meal.date)}`}><Icon name="edit" /></button>}
                 </div>

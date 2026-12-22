@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --format=esm --target=safari16.4 --outfile=public/assets/ryansgym.js",
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --format=esm --target=safari16.4 --outfile=public/assets/ryansgym.js && node src/build-worker.mjs",
     "start": "node server.mjs",
     "test": "npm run build && node --test test/*.test.mjs server.test.mjs"
   },
@@ -13,7 +13,8 @@
     "@zxing/library": "^0.23.0",
     "pg": "8.23.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

@@ -1,18 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { dateKey } from './core';
-import type { AppState } from './types';
+import Notifications from './Notifications';
+import { activeKey, finishLogout, journal, logoutKey, remote, type Journal, type User } from './offline';
+import { read, remember, viewKey, earlierDrafts, selectDrafts } from './draft';
+import { useJournal } from './useJournal';
 import { Form, Icon } from './ui';
 import Workout from './Workout';
 import Diet from './Diet';
 import Weight from './Weight';
 import Performance from './Performance';
 import './style.css';
+import './session.css';
 
-type User = { email: string };
-type Snapshot = { state: AppState | null; revision: number };
-const emptyState: AppState = { days: [], sets: [], goals: [], meals: [], weights: [], measurements: [] };
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+    .catch(() => console.warn('Não foi possível preparar a abertura offline.'));
+}
+
 const tabs = [
   { key: 'workout', label: 'Treino', icon: 'dumbbell', Screen: Workout },
   { key: 'diet', label: 'Dieta', icon: 'fork', Screen: Diet },
@@ -77,6 +83,7 @@ function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) 
         {themePicker}
       </div>
       <Form key={String(register)} action={register ? 'Criar conta' : 'Entrar'} onDone={() => {}} onSave={async (data) => {
+        await finishLogout();
         const result = await api<{ user: User }>(register ? 'register' : 'login', 'POST', Object.fromEntries(data));
         await onAuthenticated(result.user);
       }}>
@@ -90,94 +97,126 @@ function Auth({ onAuthenticated, themePicker }: { onAuthenticated: (user: User) 
 
 function App() {
   const themeToggle = useThemeToggle();
-  const [user, setUser] = useState<User | null>(null);
-  const [snapshot, setSnapshot] = useState<Snapshot>({ state: null, revision: 0 });
-  const [tab, setTab] = useState<Tab>('workout');
-  const [today, setToday] = useState(dateKey);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [session, setSession] = useState<{email: string; initial: Journal} | null>();
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [sectionVersion, setSectionVersion] = useState(0);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const main = useRef<HTMLElement>(null);
+
+  async function authenticate(user: User) {
+    const email = user.email;
+    const initial = await journal(email) ?? await journal(email, { base: await remote(email), generation: 0 });
+    if (!initial) throw new Error('Não foi possível preparar o armazenamento local.');
+    localStorage.setItem(activeKey, email);
+    setSession({ email, initial });
+  }
 
   useEffect(() => {
-    let active = true;
     async function initialize() {
-      try {
-        const { user: current } = await api<{ user: User | null }>('session');
-        const initial = current ? await api<Snapshot>('state') : null;
-        if (!active) return;
-        if (initial) setSnapshot(initial);
-        setUser(current);
-        setPhase('ready');
-      } catch (failure) {
-        if (!active) return;
-        setError(message(failure));
-        setPhase('error');
+      if (localStorage.getItem(logoutKey)) {
+        setSession(null);
+        if (navigator.onLine) void finishLogout().catch(() => {});
+        return;
       }
+      const email = localStorage.getItem(activeKey);
+      if (email) {
+        const cached = await journal(email);
+        if (cached && localStorage.getItem(activeKey) === email) {
+          setSession({ email, initial: cached });
+          return;
+        }
+      }
+      const { user } = await api<{ user: User | null }>('session');
+      if (user) await authenticate(user);
+      else setSession(null);
     }
-    void initialize();
-    const refresh = () => setToday(dateKey());
-    document.addEventListener('visibilitychange', refresh);
-    const interval = setInterval(refresh, 30000);
+    void initialize().catch(failure => setError(message(failure)));
+    const changed = (event: StorageEvent) => {
+      if (event.key === activeKey || event.key === null) location.reload();
+    };
+    const reconnect = () => { void finishLogout().catch(() => {}); };
+    window.addEventListener('storage', changed);
+    window.addEventListener('online', reconnect);
     return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', refresh);
-      clearInterval(interval);
-      clearTimeout(timer.current);
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('online', reconnect);
     };
   }, []);
 
-  function notify(text: string) {
-    clearTimeout(timer.current);
-    setNotice(text);
-    timer.current = setTimeout(() => setNotice(''), 5500);
-  }
-
-  async function authenticate(account: User) {
-    setSnapshot(await api<Snapshot>('state'));
-    setUser(account);
-  }
-
-  async function save(next: AppState) {
-    try {
-      setSnapshot(await api<Snapshot>('state', 'PUT', { state: next, revision: snapshot.revision }));
-      return true;
-    } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 409) {
-        setSnapshot(await api<Snapshot>('state'));
-        setSectionVersion((version) => version + 1);
-        notify('Os dados foram atualizados em outro aparelho. Abra o formulário novamente.');
-        return false;
-      }
-      throw failure;
+  if (session === undefined) return <main className="loading"><Brand />{error ?
+    <><p role="alert">{error}</p><button className="button button-primary" onClick={() => location.reload()}>Tentar novamente</button></> :
+    <p role="status">Carregando…</p>}</main>;
+  if (!session) return <Auth onAuthenticated={authenticate} themePicker={themeToggle} />;
+  function exit(email: string, logout: boolean) {
+    if (logout) localStorage.setItem(logoutKey, email);
+    localStorage.removeItem(activeKey);
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker.getRegistration()
+        .then(reg => reg?.pushManager?.getSubscription())
+        .then(subscription => subscription?.unsubscribe()).catch(() => {});
     }
+    setSession(null);
+    if (logout && navigator.onLine) void finishLogout().catch(() => {});
   }
+  return <Dashboard key={session.email} {...session} themeToggle={themeToggle} exit={exit} />;
+}
 
-  async function logout() {
-    try {
-      await api('logout', 'POST', {});
-      setUser(null);
-      setSnapshot({ state: null, revision: 0 });
-      setTab('workout');
-    } catch (failure) { notify(message(failure)); }
+function Dashboard({email, initial, themeToggle, exit}: {
+  email: string; initial: Journal; themeToggle: ReactNode; exit: (email: string, logout: boolean) => void;
+}) {
+  const { state, save, sync, status, conflict, choose } = useJournal(email, initial, () => exit(email, false));
+  const [today, setToday] = useState(dateKey);
+  const [review, setReview] = useState('');
+  const date = review || today;
+  selectDrafts(email, date);
+  const [tab, setTab] = useState<Tab>(() => read(viewKey(date), { tab: 'workout' as Tab }).tab);
+  const main = useRef<HTMLElement>(null);
+  const previous = earlierDrafts(today)[0];
+
+  useEffect(() => {
+    const refresh = () => {
+      if (dateKey() !== today) {
+        setReview('');
+        setTab('workout');
+        setToday(dateKey());
+      }
+    };
+    document.addEventListener('visibilitychange', refresh);
+    const interval = setInterval(refresh, 30000);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      clearInterval(interval);
+    };
+  }, [today]);
+
+  useLayoutEffect(() => {
+    const key = viewKey(date);
+    const saved = read(key, { tab, y: 0 });
+    const position = saved.tab === tab ? saved.y : 0;
+    const persist = () => remember(key, { tab, y: window.scrollY });
+    window.scrollTo(0, position);
+    persist();
+    window.addEventListener('scroll', persist, { passive: true });
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.removeEventListener('scroll', persist);
+      window.removeEventListener('pagehide', persist);
+    };
+  }, [tab, date]);
+
+  function switchDay(next: string) {
+    setReview(next);
+    setTab(read(viewKey(next || today), { tab: 'workout' as Tab }).tab);
   }
-
-  if (phase !== 'ready') return <main className="loading"><Brand />{phase === 'loading' ?
-    <p role="status">Carregando…</p> : <><p role="alert">{error}</p><button className="button button-primary" onClick={() => location.reload()}>Tentar novamente</button></>}</main>;
-  if (!user) return <Auth onAuthenticated={authenticate} themePicker={themeToggle} />;
 
   const Screen = tabs.find((entry) => entry.key === tab)!.Screen;
   return <div className="app-shell">
     <header className="app-header">
       <Brand />
       <div className="header-actions">
+        <Notifications />
         {themeToggle}
         <button type="button" className="button button-ghost" aria-label="Atualizar" onClick={() => window.location.reload()}>
           <Icon name="refresh" size={18} /><span>Atualizar</span>
         </button>
-        <button type="button" className="button button-ghost" aria-label="Sair" onClick={logout}>
+        <button type="button" className="button button-ghost" aria-label="Sair" onClick={() => exit(email, true)}>
           <Icon name="logout" size={18} /><span>Sair</span>
         </button>
       </div>
@@ -186,14 +225,25 @@ function App() {
       <button type="button" key={item.key} aria-current={tab === item.key ? 'page' : undefined} onClick={() => {
         if (tab === item.key) return;
         setTab(item.key);
-        window.scrollTo(0, 0);
         main.current?.focus({ preventScroll: true });
       }}><Icon name={item.icon} size={22} />{item.label}</button>,
     )}</nav>
     <main className="app-main" ref={main} tabIndex={-1}>
-      <Screen key={`${sectionVersion}-${today}`} state={snapshot.state ?? emptyState} today={today} save={save} />
+      {status && <div className="sync-note" role="status">{status}
+        {!conflict && <button onClick={() => void sync()}>Sincronizar</button>}
+      </div>}
+      {conflict && <div className="sync-note" role="alert">
+        <strong>{conflict.label}</strong>
+        {(['local', 'remote'] as const).map(side => <button key={side} onClick={() => choose(side)}>
+          {side === 'local' ? 'Este aparelho' : 'Servidor'} · {JSON.stringify(conflict[side]) ?? 'Excluído'}
+        </button>)}
+      </div>}
+      {(review || previous) && <div className="resume-note">
+        {review ? 'Editando ' + review : 'Rascunho de ' + previous}
+        <button onClick={() => switchDay(review ? '' : previous)}>{review ? 'Voltar para hoje' : 'Recuperar'}</button>
+      </div>}
+      <Screen key={date} state={state} today={date} save={save} />
     </main>
-    <div role="status" aria-live="polite" className={notice ? 'toast' : undefined}>{notice}</div>
   </div>;
 }
 

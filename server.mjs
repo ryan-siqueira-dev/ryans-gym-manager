@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStore } from './db/store.mjs';
+import webpush from 'web-push';
 
 const scrypt = promisify(scryptCallback);
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -15,6 +16,77 @@ const MAX_BODY_BYTES = 1_000_000;
 
 function hash(value) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function accountHeaderMatches(request, user) {
+  const header = request.headers['x-gym-account'];
+  if (!header) return true;
+  try { return decodeURIComponent(header) === user.email; } catch { return false; }
+}
+
+const notificationCopy = {
+  workout: ['Treino programado', 'Confira o treino previsto para hoje.'],
+  meals: ['Refeições pendentes', 'Confira se já registrou suas refeições de hoje.'],
+  body: ['Peso e medidas', 'Está na hora de registrar seu peso e suas medidas.'],
+  records: ['Recordes pessoais', 'Confira seus treinos e celebre seus novos recordes.'],
+  conflicts: ['Sincronização', 'Confira se seus dados estão sincronizados entre aparelhos.'],
+};
+
+function localClock(timezone, date = new Date()) {
+  const values = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).map(({ type, value }) => [type, value]));
+  return { date: `${values.year}-${values.month}-${values.day}`, time: `${values.hour}:${values.minute}`, weekday: ({ Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 })[values.weekday] };
+}
+
+function hasNotificationReason(category, state, date, weekday) {
+  if (category === 'workout') return (state.days || []).some((day) => day.day === weekday && !day.rest && day.exercises?.length);
+  if (category === 'meals') {
+    const plan = (state.mealPlans || []).filter((item) => item.date <= date).sort((a, b) => b.date.localeCompare(a.date))[0];
+    return Boolean(plan?.meals?.some((planned) => !(state.meals || []).some((meal) => meal.date === date && meal.planMealId === planned.id && ['completed', 'skipped'].includes(meal.status))));
+  }
+  if (category === 'body') return !(state.weights || []).some((entry) => entry.date === date) || !(state.measurements || []).some((entry) => entry.date === date);
+  if (category === 'records') {
+    const logs = (state.sets || []).filter((entry) => entry.date === date);
+    return logs.some((entry) => entry.series?.some((series) => series.load !== null && series.load > Math.max(0, ...(state.sets || []).filter((past) => past.name === entry.name && past.date < date).flatMap((past) => past.series.map((series) => series.load ?? 0)))));
+  }
+  return false;
+}
+
+async function dispatchNotifications(store) {
+  if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY || !process.env.VAPID_SUBJECT) return 0;
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+  return deliverReminders(store, new Date(), (subscription, message) =>
+    webpush.sendNotification(subscription, JSON.stringify(message), { TTL: 1800, timeout: 8000 }));
+}
+
+export async function deliverReminders(store, now, send) {
+  const targets = await store.listNotificationTargets();
+  let sent = 0;
+  for (const target of targets) {
+    const settings = target.settings || {};
+    if (!settings.timezone || !settings.categories) continue;
+    let clock;
+    try { clock = localClock(settings.timezone, now); } catch { continue; }
+    for (const [category, preference] of Object.entries(settings.categories)) {
+      const nowMinute = Number(clock.time.slice(0, 2)) * 60 + Number(clock.time.slice(3));
+      const scheduledMinute = Number(preference?.time?.slice(0, 2)) * 60 + Number(preference?.time?.slice(3));
+      if (!notificationCopy[category] || !preference?.enabled || nowMinute < scheduledMinute || nowMinute - scheduledMinute >= 5) continue;
+      if (category === 'conflicts' ? !target.conflict_pending : !hasNotificationReason(category, target.state || {}, clock.date, clock.weekday)) continue;
+      if (!await store.claimNotificationDelivery(target.user_id, category, clock.date)) continue;
+      try {
+        const [title, body] = notificationCopy[category];
+        await send(target.subscription, { title, body, url: '/' });
+        sent++;
+      } catch (error) {
+        if (error.statusCode === 404 || error.statusCode === 410) await store.deletePushSubscription(target.user_id);
+        await store.releaseNotificationDelivery(target.user_id, category, clock.date);
+        continue;
+      }
+      if (category === 'conflicts') await store.clearNotificationConflict(target.user_id);
+    }
+  }
+  return sent;
 }
 
 function sendJson(response, status, value, headers = {}) {
@@ -203,6 +275,12 @@ function createRequestListener({
     }
 
     if (method === 'POST' && url.pathname === '/api/logout') {
+      if (user && !accountHeaderMatches(request, user)) {
+        sendJson(response, 401, { error: 'A sessão mudou. Entre novamente.' }); return;
+      }
+      if (user) {
+        try { await store.deletePushSubscription(user.id); } catch (error) { console.error('Push subscription cleanup failed during logout', error.code); }
+      }
       if (token) await store.deleteSession(hash(token));
       response.writeHead(204, {
         'cache-control': 'no-store',
@@ -210,6 +288,72 @@ function createRequestListener({
       });
       response.end();
       return;
+    }
+
+    if (url.pathname.startsWith('/api/notifications/')) {
+      if ((!user || !accountHeaderMatches(request, user)) && url.pathname !== '/api/notifications/dispatch') {
+        sendJson(response, 401, { error: 'Entre na sua conta para configurar notificações.' }); return;
+      }
+      if (method === 'GET' && url.pathname === '/api/notifications/config') {
+        sendJson(response, 200, { publicKey: process.env.VAPID_PUBLIC_KEY || '' }); return;
+      }
+      if (method === 'GET' && url.pathname === '/api/notifications/settings') {
+        sendJson(response, 200, { settings: await store.getNotificationSettings(user.id), subscribed: Boolean(await store.getPushSubscription(user.id)) }); return;
+      }
+      if (method === 'PUT' && url.pathname === '/api/notifications/settings') {
+        try {
+          const body = await readBody(request);
+          const categories = ['workout', 'meals', 'body', 'records', 'conflicts'];
+          if (!body.settings || typeof body.settings !== 'object' || !/^[A-Za-z_+-]+(?:\/[A-Za-z_+-]+)*$/.test(body.timezone || '')) {
+            sendJson(response, 400, { error: 'Preferências ou fuso horário inválidos.' }); return;
+          }
+          try { localClock(body.timezone); } catch {
+            sendJson(response, 400, { error: 'Fuso horário inválido.' }); return;
+          }
+          const settings = { timezone: body.timezone, categories: {} };
+          for (const key of categories) {
+            const item = body.settings.categories?.[key] || {};
+            if (typeof item.enabled !== 'boolean' || !/^\d{2}:\d{2}$/.test(item.time || '') || Number(item.time.slice(0, 2)) > 23 || Number(item.time.slice(3)) > 59) {
+              sendJson(response, 400, { error: 'Informe um horário válido para cada notificação.' }); return;
+            }
+            settings.categories[key] = { enabled: item.enabled, time: item.time };
+          }
+          await store.setNotificationSettings(user.id, settings);
+          sendJson(response, 200, { settings });
+        } catch (error) { sendJson(response, error.status ?? 500, { error: error.status ? error.message : 'Não foi possível salvar as preferências.' }); }
+        return;
+      }
+      if (method === 'POST' && url.pathname === '/api/notifications/subscribe') {
+        try {
+          const body = await readBody(request);
+          let endpoint;
+          try { endpoint = new URL(body.subscription?.endpoint); } catch { endpoint = null; }
+          const allowedPushHost = endpoint && (endpoint.hostname === 'fcm.googleapis.com' || endpoint.hostname === 'updates.push.services.mozilla.com' || endpoint.hostname.endsWith('.push.apple.com'));
+          if (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port || !allowedPushHost || !body.subscription.keys?.p256dh || !body.subscription.keys?.auth) {
+            sendJson(response, 400, { error: 'Assinatura push inválida.' }); return;
+          }
+          await store.setPushSubscription(user.id, body.subscription);
+          sendJson(response, 201, { ok: true });
+        } catch (error) { sendJson(response, error.status ?? 500, { error: 'Não foi possível ativar as notificações.' }); }
+        return;
+      }
+      if (method === 'POST' && url.pathname === '/api/notifications/unsubscribe') {
+        await store.deletePushSubscription(user.id); sendJson(response, 200, { ok: true }); return;
+      }
+      if (method === 'POST' && url.pathname === '/api/notifications/conflict') {
+        await store.markNotificationConflict(user.id);
+        sendJson(response, 202, { queued: true }); return;
+      }
+      if (method === 'DELETE' && url.pathname === '/api/notifications/conflict') {
+        await store.clearNotificationConflict(user.id);
+        sendJson(response, 204, {}); return;
+      }
+      if (['POST', 'GET'].includes(method) && url.pathname === '/api/notifications/dispatch') {
+        if (!process.env.CRON_SECRET || request.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) { sendJson(response, 401, { error: 'Não autorizado.' }); return; }
+        const sent = await dispatchNotifications(store);
+        sendJson(response, 200, { sent }); return;
+      }
+      sendJson(response, 404, { error: 'Não encontrado.' }); return;
     }
 
     const foodProductMatch = method === 'GET' && url.pathname.match(/^\/api\/food-products\/([^/]+)$/);
@@ -357,6 +501,9 @@ function createRequestListener({
       if (!user) {
         sendJson(response, 401, { error: 'Entre na sua conta para acessar seus dados.' });
         return;
+      }
+      if (!accountHeaderMatches(request, user)) {
+        sendJson(response, 401, { error: 'A sessão mudou. Entre novamente.' }); return;
       }
       if (method === 'GET') {
         const row = await store.getState(user.id);

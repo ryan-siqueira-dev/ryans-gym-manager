@@ -7,14 +7,15 @@ RUN npm ci
 COPY tsconfig.json ./
 COPY src/ ./src/
 COPY public/ ./public/
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
 FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=3000 DB_PATH=/app/data/gym-manager.sqlite
 WORKDIR /app
 
 COPY server.mjs ./
-COPY db/store.mjs ./db/store.mjs
+COPY db/ ./db/
+COPY --from=build /app/node_modules/ ./node_modules/
 COPY --from=build /app/public/ ./public/
 RUN mkdir data && chown node:node data
 

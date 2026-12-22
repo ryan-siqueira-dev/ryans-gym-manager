@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useDraft } from './draft';
 import type { AppState, Meal, PlannedMeal, PlannedMealStatus } from './types';
 import { dateLabel, display, nutrients, totals, uid } from './core';
 import { Form, Icon, Modal } from './ui';
@@ -27,7 +28,7 @@ function PlanEditor({ state, today, close, save }: {
   const active = activeMealPlan(versions, today);
   const effectiveDate = active ? nextDate(today) : today;
   const startingMeals = activeMealPlan(versions, effectiveDate)?.meals ?? [];
-  const [meals, setMeals] = useState<PlannedMeal[]>(startingMeals);
+  const [meals, setMeals] = useDraft<PlannedMeal[]>('diet:plan-editor', startingMeals);
 
   function updateMeal(id: string, name: string) {
     setMeals((current) => current.map((meal) => meal.id === id ? { ...meal, name } : meal));
@@ -73,7 +74,7 @@ function PlanEditor({ state, today, close, save }: {
 }
 
 export default function FixedMeals({ state, today, save, onEditMeal }: FixedMealsProps) {
-  const [editingPlan, setEditingPlan] = useState(false);
+  const [editingPlan, setEditingPlan] = useDraft<boolean>('view:diet:plan-open', false);
   const [savingStatus, setSavingStatus] = useState<string>();
   const [statusError, setStatusError] = useState('');
   const plan = activeMealPlan(state.mealPlans ?? [], today);
@@ -125,7 +126,7 @@ export default function FixedMeals({ state, today, save, onEditMeal }: FixedMeal
             <div className="between row">
               <div>
                 <h3>{planned.name}</h3>
-                {logged?.items.length ? <p>{logged.items.map((item) => `${item.name} · ${display(item.grams)} g`).join(', ')}</p> : null}
+                {logged?.items.length ? <p>{logged.items.map((item) => `${item.name} · ${display(item.grams)} g${item.barcodePending ? ' · consulta pendente' : item.needsReview ? ' · revisar valores' : ''}`).join(', ')}</p> : null}
                 <p className="muted">{status === 'skipped' ? 'Pulada' : status === 'completed' ? 'Concluída' : logged?.items.length ? 'Em andamento' : 'Pendente'}</p>
               </div>
               <div className="row">

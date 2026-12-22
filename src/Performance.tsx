@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useDraft } from './draft';
 import type { Point, Period, Trend } from './performance-data';
 import { exerciseOptions, exercisePoints, inPeriod, overallPerformance, summarize, weightPoints } from './performance-data';
 import { dateLabel, display } from './core';
@@ -115,11 +116,11 @@ function PeriodPicker({ period, onChange }: { period: Period; onChange: (value: 
 }
 
 export default function Performance({ state, today }: SectionProps) {
-  const [view, setView] = useState<View>('overall');
-  const [period, setPeriod] = useState<Period>(30);
+  const [view, setView] = useDraft<View>('view:performance:mode', 'overall');
+  const [period, setPeriod] = useDraft<Period>('view:performance:period', 30);
   const options = useMemo(() => exerciseOptions(state.sets), [state.sets]);
-  const [selectedExercise, setSelectedExercise] = useState('');
-  const [measure, setMeasure] = useState<Measure>('load');
+  const [selectedExercise, setSelectedExercise] = useDraft('view:performance:exercise', '');
+  const [measure, setMeasure] = useDraft<Measure>('view:performance:measure', 'load');
   const exerciseKey = options.some((option) => option.key === selectedExercise) ? selectedExercise : options[0]?.key ?? '';
 
   useEffect(() => {
