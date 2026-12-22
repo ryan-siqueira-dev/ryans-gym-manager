@@ -1,3 +1,4 @@
+import { FoodRow, shiftDay } from './Diary';
 import { useState } from 'react';
 import { useDraft } from './draft';
 import type { AppState, Meal, PlannedMeal, PlannedMealStatus } from './types';
@@ -9,14 +10,9 @@ interface FixedMealsProps {
   state: AppState;
   today: string;
   save: (next: AppState) => Promise<boolean>;
-  onEditMeal: (meal?: Meal, planMealId?: string) => void;
+  isToday: boolean;
+  onEditMeal: (meal?: Meal, planMealId?: string, index?: number) => void;
 }
-
-const nextDate = (key: string) => {
-  const date = new Date(`${key}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
-};
 
 function PlanEditor({ state, today, close, save }: {
   state: AppState;
@@ -26,7 +22,7 @@ function PlanEditor({ state, today, close, save }: {
 }) {
   const versions = state.mealPlans ?? [];
   const active = activeMealPlan(versions, today);
-  const effectiveDate = active ? nextDate(today) : today;
+  const effectiveDate = active ? shiftDay(today, 1) : today;
   const startingMeals = activeMealPlan(versions, effectiveDate)?.meals ?? [];
   const [meals, setMeals] = useDraft<PlannedMeal[]>('diet:plan-editor', startingMeals);
 
@@ -73,7 +69,7 @@ function PlanEditor({ state, today, close, save }: {
   </Modal>;
 }
 
-export default function FixedMeals({ state, today, save, onEditMeal }: FixedMealsProps) {
+export default function FixedMeals({ state, today, isToday, save, onEditMeal }: FixedMealsProps) {
   const [editingPlan, setEditingPlan] = useDraft<boolean>('view:diet:plan-open', false);
   const [savingStatus, setSavingStatus] = useState<string>();
   const [statusError, setStatusError] = useState('');
@@ -83,7 +79,7 @@ export default function FixedMeals({ state, today, save, onEditMeal }: FixedMeal
   const goal = [...state.goals].filter((entry) => entry.date <= today).sort((a, b) => b.date.localeCompare(a.date))[0];
   const targets = mealTargetsForDay(plannedMeals, todayMealsAll, goal);
   const bySlot = new Map(todayMealsAll.map((meal) => [meal.planMealId, meal]));
-  const dayTotal = totals(todayMealsAll);
+
 
   async function updateStatus(planned: PlannedMeal, status: PlannedMealStatus) {
     const current = bySlot.get(planned.id);
@@ -104,52 +100,60 @@ export default function FixedMeals({ state, today, save, onEditMeal }: FixedMeal
   }
 
   return <>
-    <section className="section stack" aria-labelledby="fixed-meals-heading">
-      <div className="section-heading between">
-        <div>
-          <h2 id="fixed-meals-heading">Plano de refeições</h2>
-          <p className="muted">As metas do dia são divididas entre as refeições abertas.</p>
-        </div>
-        <button className="button button-secondary" type="button" onClick={() => setEditingPlan(true)}>
-          <Icon name="edit" /> {plannedMeals.length ? 'Editar plano' : 'Definir plano'}
-        </button>
+    <section aria-labelledby="fixed-meals-heading">
+      <div className="row between diary-heading">
+        <h2 id="fixed-meals-heading">Refeições</h2>
+        {isToday && <button className="button button-ghost" onClick={() => setEditingPlan(true)}>
+          <Icon name="edit" size={17} /> {plannedMeals.length ? 'Editar plano' : 'Definir plano'}
+        </button>}
       </div>
-      {plannedMeals.length ? <div className="meal-list">
-        {plannedMeals.map((planned) => {
+      <div className="surface diary-list">
+        {plannedMeals.map(planned => {
           const logged = bySlot.get(planned.id);
           const actual = totals(logged ? [logged] : []);
-          const target = goal ? targets[planned.id] : undefined;
+          const target = goal && targets[planned.id];
           const status = logged?.status ?? 'open';
-          const isClosed = status === 'completed' || status === 'skipped';
-          const pending = target ? nutrients.filter(({ key }) => target[key] - actual[key] > 0.01) : [];
-          return <article className="surface meal-card" key={planned.id}>
-            <div className="between row">
-              <div>
-                <h3>{planned.name}</h3>
-                {logged?.items.length ? <p>{logged.items.map((item) => `${item.name} · ${display(item.grams)} g${item.barcodePending ? ' · consulta pendente' : item.needsReview ? ' · revisar valores' : ''}`).join(', ')}</p> : null}
-                <p className="muted">{status === 'skipped' ? 'Pulada' : status === 'completed' ? 'Concluída' : logged?.items.length ? 'Em andamento' : 'Pendente'}</p>
-              </div>
-              <div className="row">
-                {!isClosed && <>
-                  <button className="button button-primary" type="button" disabled={Boolean(savingStatus)} onClick={() => onEditMeal(logged, planned.id)}>{logged?.items.length ? 'Editar alimentos' : 'Registrar'}</button>
-                  {logged?.items.length ? <button className="button button-ghost" type="button" disabled={Boolean(savingStatus)} onClick={() => void updateStatus(planned, 'completed')}>Concluir</button> : <button className="button button-ghost" type="button" disabled={Boolean(savingStatus)} onClick={() => void updateStatus(planned, 'skipped')}>Pular</button>}
-                </>}
-                {isClosed && <button className="button button-ghost" type="button" disabled={Boolean(savingStatus)} onClick={() => void updateStatus(planned, 'open')}>Reabrir</button>}
-              </div>
+          const filled = Boolean(logged?.items.length);
+          const busy = Boolean(savingStatus);
+          return <article key={planned.id}>
+            <div className="meal-title">
+              <h3>{planned.name}</h3>
+              <b>{display(actual.kcal)} kcal</b>
+              {status === 'open' && <button className="button icon-button diary-plus" disabled={busy}
+                aria-label={`Adicionar alimento em ${planned.name}`} onClick={() => onEditMeal(logged, planned.id)}><Icon name="plus" /></button>}
             </div>
-            <div className="meal-nutrients row muted">
-              {nutrients.map(({ key, label, unit }) => <span className={`meal-nutrient meal-nutrient-${key}`} key={key}><span>{label}</span> <strong>{display(actual[key])}{target && !isClosed ? `/${display(target[key])}` : ''}</strong> {unit}{target && !isClosed ? ' consumidos/meta' : ''}</span>)}
+            {logged?.items.map((food, index) => <FoodRow key={index} food={food}
+              edit={status === 'open' && !busy ? () => onEditMeal(logged, planned.id, index) : undefined} />)}
+            <div className="meal-actions">
+              {status !== 'open' ? <span>{status === 'completed' ? 'Concluída' : 'Pulada'}</span>
+                : <details>
+                  <summary>{filled ? `C ${display(actual.carbs)} · P ${display(actual.protein)} · G ${display(actual.fat)} g` : target ? `Meta de ${display(target.kcal)} kcal` : 'Pendente'}</summary>
+                  {nutrients.map(({ key, label, unit }) => <div key={key}>{label} {display(actual[key])}{target && ' / ' + display(target[key])} {unit}</div>)}
+                </details>}
+              <button className="button button-ghost" disabled={busy}
+                onClick={() => void updateStatus(planned, status !== 'open' ? 'open' : filled ? 'completed' : 'skipped')}>
+                {status !== 'open' ? 'Reabrir' : filled ? 'Concluir' : 'Pular'}
+              </button>
             </div>
-            {target && pending.length > 0 && <p className="muted">Faltam nesta refeição {pending.map(({ key, label, unit }) => `${display(Math.max(0, target[key] - actual[key]))} ${unit} de ${label.toLowerCase()}`).join(' · ')}.</p>}
           </article>;
         })}
-      </div> : <p className="empty-state">Organize as refeições que se repetem no seu dia.</p>}
-      {plannedMeals.length > 0 && !goal && <p className="muted">Defina as metas diárias para calcular os valores de cada refeição.</p>}
+        {todayMealsAll.filter(meal => !meal.planMealId || !plannedMeals.some(p => p.id === meal.planMealId)).map(meal => {
+          const actual = totals([meal]);
+          return <article key={meal.id}>
+            <div className="meal-title">
+              <h3>{meal.name} <small>Avulsa</small></h3>
+              <b>{display(actual.kcal)} kcal</b>
+              <button className="button icon-button diary-plus" disabled={Boolean(savingStatus)}
+                aria-label={`Adicionar alimento em ${meal.name}`} onClick={() => onEditMeal(meal)}><Icon name="plus" /></button>
+            </div>
+            {meal.items.map((food, index) => <FoodRow key={index} food={food} edit={() => onEditMeal(meal, undefined, index)} />)}
+            <div className="meal-actions">C {display(actual.carbs)} · P {display(actual.protein)} · G {display(actual.fat)} g</div>
+          </article>;
+        })}
+        {!plannedMeals.length && !todayMealsAll.length && <p className="muted">Nenhuma refeição neste dia. Registre uma refeição avulsa{isToday && ' ou defina seu plano'}.</p>}
+      </div>
+      <button className="button button-secondary standalone" disabled={Boolean(savingStatus)} onClick={() => onEditMeal()}><Icon name="plus" /> Refeição avulsa</button>
       {statusError && <p className="error" role="alert">{statusError}</p>}
-      {goal && plannedMeals.length > 0 && plannedMeals.every((planned) => {
-        const status = bySlot.get(planned.id)?.status ?? 'open';
-        return status !== 'open';
-      }) && <p className="muted">Saldo final {nutrients.map(({ key, label, unit }) => `${display(Math.max(0, goal[key] - dayTotal[key]))} ${unit} de ${label.toLowerCase()}`).join(' · ')}.</p>}
     </section>
     {editingPlan && <PlanEditor state={state} today={today} save={save} close={() => setEditingPlan(false)} />}
   </>;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
+import { recentFoods, favoriteFoodKey, findFavoriteByBarcode, findFoods, scaleAvailableNutrients, scalePortion, upsertFavoriteFood } from '../src/food-search.ts';
 
 test('searches ingredients by accent-insensitive name and alias, preserving preparation choices', () => {
   const cooked = { name: 'Arroz polido, cozido', aliases: ['arroz branco'] };
@@ -60,4 +60,19 @@ test('finds a saved barcode using equivalent zero-padded GTIN forms', () => {
   assert.equal(findFavoriteByBarcode([food], '789891234567'), food);
   assert.equal(findFavoriteByBarcode([food], '0789891234567'), food);
   assert.equal(findFavoriteByBarcode([food], '789891234568'), undefined);
+});
+
+test('recent foods reuse the latest portion per identity without sorting the diary in place', () => {
+  const rice = { name: 'Arroz', catalogId: 'rice', grams: 100 };
+  const fruit = { name: 'Maçã', grams: 80 };
+  const meals = [
+    { date: '2026-12-22', items: [rice, fruit] },
+    { date: '2026-12-22', items: [{ ...rice, grams: 150 }, { ...rice, grams: 180 }] },
+    { date: '2026-12-21', items: [{ name: 'maca', grams: 120 }] },
+    { date: '2026-12-23', items: [{ ...rice, needsReview: true }, { ...fruit, barcodePending: true }] },
+  ];
+  const original = structuredClone(meals);
+  assert.deepEqual(recentFoods(meals), [{ ...rice, grams: 180 }, fruit]);
+  assert.deepEqual(meals, original);
+  assert.deepEqual(recentFoods([]), []);
 });

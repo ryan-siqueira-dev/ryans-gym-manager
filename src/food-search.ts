@@ -54,3 +54,19 @@ export function upsertFavoriteFood(favorites: Food[], food: Food): Food[] {
   const key = favoriteFoodKey(food);
   return [...favorites.filter((entry) => favoriteFoodKey(entry) !== key), food];
 }
+
+export function recentFoods(meals: readonly { date: string; items: Food[] }[]): Food[] {
+  const seen = new Set<string>();
+  const recent: Food[] = [];
+  // Saves append the latest edit. Prefer the last portion on the same day.
+  for (const meal of [...meals].reverse().sort((a, b) => b.date.localeCompare(a.date))) {
+    for (const food of [...meal.items].reverse()) {
+      if (food.needsReview || food.barcodePending) continue;
+      const key = favoriteFoodKey(food);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      recent.push(food);
+    }
+  }
+  return recent;
+}
