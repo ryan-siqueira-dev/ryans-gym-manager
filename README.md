@@ -66,7 +66,7 @@ Se o produto estiver ausente ou incompleto, preencha os dados pelo rótulo ou us
 
 Use **Salvar produto nos favoritos** para cadastrar o produto analisado e sua porção na sua conta. Em **Favoritos**, selecione um item para preencher o formulário. Ao mudar os gramas, o app recalcula os nutrientes.
 
-Configure `GEMINI_API_KEY` no ambiente do servidor ou em um arquivo `.env` na pasta do projeto para o Docker Compose. A chave fica no servidor. Use `GEMINI_MODEL` para selecionar outro modelo Gemini compatível com imagens e saída JSON.
+Configure `GEMINI_API_KEY` no ambiente do servidor ou em um arquivo `.env` na pasta do projeto. O Docker Compose e `npm start` carregam esse arquivo. Na Vercel, cadastre a chave como variável sensível de produção e faça um novo deploy. O modelo padrão é `gemini-3.1-flash-lite`. Use `GEMINI_MODEL` para selecionar outro modelo Gemini compatível com imagens e saída JSON.
 
 Se desejar usar a estimativa por IA, configure a variável de ambiente `AI_API_KEY` no servidor para habilitar **Estimar com IA**. A chave fica no servidor. O alimento e as gramas informados são enviados ao provedor para sugerir os valores da porção. Você revisa esses valores antes de registrar a refeição.
 

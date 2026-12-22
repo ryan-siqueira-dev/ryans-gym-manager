@@ -383,10 +383,11 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
     if (cached) {
       const complete = macroFields.every(({ key }) => cached.per100?.[key] !== undefined);
       setFoods((current) => current.map((food) => food.id === id ? {
-        ...food, barcodePending: false, catalogId: undefined, sourceUrl: undefined, name: cached.name || food.name, barcode: cached.barcode || barcode,
+        ...food, fromPhoto: undefined, barcodePending: false, catalogId: undefined, sourceUrl: undefined, name: cached.name || food.name, barcode: cached.barcode || barcode,
         manualBarcode: Object.keys(cached.per100 ?? {}).length < macroFields.length,
         openFoodFacts: true, source: 'open-food-facts', per100: cached.per100 ?? {},
-        ...portionFields(cached.per100 ?? {}, number(food.grams)), needsReview: !complete,
+        grams: food.grams.trim() || '100',
+        ...portionFields(cached.per100 ?? {}, number(food.grams.trim() || '100')), needsReview: !complete,
         status: complete ? 'Produto carregado do cache. Confira os valores antes de salvar.' : 'Produto carregado do cache com dados incompletos. Complete os valores do rótulo.',
       } : food));
       return;
@@ -414,7 +415,8 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
         openFoodFacts: true,
         source: 'open-food-facts',
         per100: product.per100 ?? {},
-        ...portionFields(product.per100 ?? {}, number(food.grams)),
+        grams: food.grams.trim() || '100',
+        ...portionFields(product.per100 ?? {}, number(food.grams.trim() || '100')),
         needsReview: !complete,
         status: complete ? 'Confira os valores antes de salvar.' : 'Produto encontrado com dados incompletos. Complete os valores do rótulo.',
       } : food));
@@ -431,7 +433,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
         source: undefined,
         barcodePending: !missing,
         needsReview: true,
-        status: missing ? `O código ${barcode} não foi encontrado. Confira o rótulo e informe os valores manualmente.` : `Código ${barcode} identificado. ${message} O produto será consultado quando houver conexão.`,
+        status: missing ? `O código ${barcode} não foi encontrado. Analise a foto da tabela nutricional ou preencha os valores manualmente.` : `Código ${barcode} identificado. ${message} O produto será consultado quando houver conexão.`,
       } : food));
     }
   }
@@ -458,6 +460,7 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
           grams,
           catalogId: undefined,
           fromPhoto: true,
+          barcodePending: false,
           sourceUrl: undefined,
           source: food.barcode ? food.source : undefined,
           per100,
@@ -659,6 +662,11 @@ function MealEditor({ meal, plannedMeal, portionTarget, today, state, save, clos
                   } : item));
                 }} />}
                 {(food.status || food.barcodePending || food.needsReview) && <p className="muted" role="status">{food.status || (food.barcodePending ? 'Consulta do produto pendente. Os valores não entram nos totais.' : 'Confira os valores nutricionais antes de salvar.')}</p>}
+                {food.barcode && food.per100 && !food.barcodePending && !food.needsReview && food.kcal && (
+                  <p className="muted">{macroFields.filter(({ key }) => food[key]).map(({ key, label, unit }) => `${label} ${display(number(food[key]))} ${unit}`).join(' · ')}</p>
+                )}
+                {food.barcodePending && food.barcode && food.status !== analyzingPhoto &&
+                  <button type="button" className="button button-secondary" onClick={() => void lookupBarcode(food.id, food.barcode!)}>Tentar consultar novamente</button>}
                 {(food.barcode && food.openFoodFacts || food.sourceUrl || selected) && <small><a href={food.sourceUrl || (food.barcode && food.openFoodFacts ? `https://world.openfoodfacts.org/product/${food.barcode}` : selected?.sourceUrl)} target="_blank" rel="noreferrer">
                   {food.barcode ? 'Fonte: Open Food Facts' : food.catalogId?.startsWith('usda:') ? 'Fonte: USDA FoodData Central' : `Fonte: ${selected?.sourceName ?? 'TBCA'}`}
                 </a></small>}

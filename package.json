@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --format=esm --target=safari16.4 --outfile=public/assets/ryansgym.js && node src/build-worker.mjs",
-    "start": "node server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs",
     "test": "npm run build && node --test test/*.test.mjs server.test.mjs"
   },
   "dependencies": {
