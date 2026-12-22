@@ -89,13 +89,14 @@ export function Modal({ title, children, close }: { title: string; children: Rea
 }
 
 interface FormProps {
+  keepDrafts?: boolean;
   children: ReactNode;
   onSave: (data: FormData) => Promise<boolean | void>;
   onDone: () => void;
   action?: string;
 }
 
-export function Form({ children, onSave, onDone, action = 'Salvar' }: FormProps) {
+export function Form({ keepDrafts, children, onSave, onDone, action = 'Salvar' }: FormProps) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -105,7 +106,10 @@ export function Form({ children, onSave, onDone, action = 'Salvar' }: FormProps)
     setPending(true);
     setError('');
     try {
-      if (await onSave(data) !== false) { clearFormDrafts(); onDone(); }
+      if (await onSave(data) !== false) {
+        if (!keepDrafts) clearFormDrafts();
+        onDone();
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Tente novamente.');
     } finally {
