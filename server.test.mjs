@@ -265,6 +265,8 @@ test('analyses a JPEG label with Gemini and returns only available zero-based pe
         assert.equal(options.signal.aborted, false);
         const request = JSON.parse(options.body);
         assert.equal(request.generationConfig.responseMimeType, 'application/json');
+        assert.deepEqual(request.generationConfig.responseSchema.required, ['name', 'per100']);
+        assert.equal(request.generationConfig.responseSchema.properties.per100.properties.kcal.type, 'NUMBER');
         assert.deepEqual(request.contents[0].parts[1].inlineData, { mimeType: 'image/jpeg', data: '/9j/AA==' });
         assert.match(request.contents[0].parts[0].text, /sem estimar nem inventar/);
         assert.match(request.contents[0].parts[0].text, /produto como vendido/);
@@ -364,6 +366,39 @@ test('reports an unreadable label and rejects malformed Gemini responses', async
         throw new Error('Gemini unavailable');
       },
     });
+  } finally {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  }
+});
+
+test('distinguishes Gemini configuration, quota, availability and timeout errors', async () => {
+  let providerStatus;
+  const previousKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'gemini-test-key';
+  try {
+    await withServer(async (origin) => {
+      const register = await fetch(`${origin}/api/register`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({ email: 'label-errors@example.com', password: 'a-strong-password' }),
+      });
+      const cookie = register.headers.get('set-cookie').split(';')[0];
+      for (const [status, expected, message] of [
+        [403, 502, /GEMINI_API_KEY/], [404, 502, /GEMINI_MODEL/], [429, 429, /ocupado/],
+        [503, 503, /indisponível/], ['timeout', 504, /demorou/],
+      ]) {
+        providerStatus = status;
+        const response = await fetch(`${origin}/api/food-label`, {
+          method: 'POST', headers: { 'content-type': 'application/json', origin, cookie },
+          body: JSON.stringify({ image: '/9j/AA==' }),
+        });
+        assert.equal(response.status, expected);
+        assert.match((await response.json()).error, message);
+      }
+    }, { fetchImpl: async () => {
+      if (providerStatus === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+      return new Response('{}', { status: providerStatus });
+    } });
   } finally {
     if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = previousKey;

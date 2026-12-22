@@ -89,7 +89,9 @@ export default function FoodLabelPhoto({ onPhoto, disabled = false }: FoodLabelP
     const id = ++request.current;
     setError('');
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    // Camera and gallery providers on mobile Safari sometimes return an empty
+    // MIME type for valid photos. Let the browser's image decoder decide.
+    if (file.type && !file.type.startsWith('image/')) {
       setError('Selecione uma foto em formato de imagem.');
       return;
     }
@@ -111,7 +113,7 @@ export default function FoodLabelPhoto({ onPhoto, disabled = false }: FoodLabelP
   const busy = disabled || processing;
   return (
     <section className="stack" aria-label="Foto da embalagem">
-      <p className="muted">Enquadre o nome e a tabela nutricional. A foto será enviada ao Gemini para preencher os dados.</p>
+      <p className="muted">Fotografe o nome do produto e a tabela nutricional com boa luz e sem reflexos. A imagem será reduzida e enviada ao Gemini.</p>
       <label className="field">
         <span>Tirar foto da embalagem</span>
         <input
