@@ -8,7 +8,7 @@ export interface MacroValues {
 }
 
 export interface Goal extends MacroValues { date: string }
-export interface Food extends MacroValues { name: string; grams: number; catalogId?: string; barcode?: string; source?: 'open-food-facts'; per100?: Partial<MacroValues> }
+export interface Food extends MacroValues { name: string; grams: number; catalogId?: string; barcode?: string; source?: 'open-food-facts'; per100?: Partial<MacroValues>; barcodePending?: boolean; needsReview?: boolean }
 export interface BarcodeProduct { barcode: string; name: string; per100: Partial<MacroValues> }
 export interface FoodLabelAnalysis { name: string; per100: Partial<MacroValues> }
 export type PlannedMealStatus = 'open' | 'completed' | 'skipped';

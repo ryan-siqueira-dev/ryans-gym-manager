@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDraft } from './draft';
 import type { AppState, Exercise, SectionProps, Series, WorkoutDay } from './types';
 import { dateLabel, display, number, dayNames, parseWorkoutFiles, uid, weekday } from './core';
 import { Form, Icon, ImportDialog, Modal } from './ui';
@@ -33,7 +33,7 @@ function ExerciseEditor({
   save: SectionProps['save'];
   close: () => void;
 }) {
-  const [drafts, setDrafts] = useState<ExerciseDraft[]>(
+  const [drafts, setDrafts] = useDraft<ExerciseDraft[]>(`workout:editor:${day}`, () =>
     exercises.map((exercise) => ({ ...exercise })),
   );
 
@@ -138,7 +138,7 @@ function SetLogger({
 }) {
   const previous = state.sets.find((entry) => entry.date === today && entry.id === exercise.id);
   const initial = previous?.series ?? Array.from({ length: exercise.sets }, () => ({ reps: '', load: null as number | null }));
-  const [series, setSeries] = useState<Array<{ reps: number | string; load: number | string | null }>>(initial);
+  const [series, setSeries] = useDraft<Array<{ reps: number | string; load: number | string | null }>>(`workout:series:${exercise.id}:${today}`, initial);
 
   function update(index: number, patch: Partial<{ reps: number | string; load: number | string | null }>) {
     setSeries((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
@@ -166,14 +166,15 @@ function SetLogger({
           return save(next);
         }}
       >
-        <p className="muted">Registre as séries de hoje, {dateLabel(today)}. Informe a carga indicada na máquina ou o peso usado no exercício. Se fez a série sem carga, deixe o campo em branco.</p>
+        <p className="muted">{dateLabel(today)} · Deixe a carga em branco se não usou peso.</p>
         <div className="stack">
           {series.map((item, index) => (
-            <fieldset className="surface fields" key={index}>
+            <fieldset className="series-row" key={index}>
               <label>
-                Série {index + 1} · repetições
+                Série {index + 1} · rep.
                 <input
                   name={`reps-${index}`}
+                  inputMode="numeric"
                   type="number"
                   min={1}
                   step={1}
@@ -183,7 +184,7 @@ function SetLogger({
                 />
               </label>
               <label>
-                Carga do exercício (kg)
+                Carga (kg)
                 <input
                   name={`load-${index}`}
                   inputMode="decimal"
@@ -245,13 +246,16 @@ function ImportPreview({
 
 export default function Workout({ state, today, save }: SectionProps) {
   const todayWeekday = weekday(today);
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [logging, setLogging] = useState<Exercise | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [imported, setImported] = useState<WorkoutDay[] | null>(null);
+  const [selectedDay, setSelectedDay] = useDraft<number | null>('view:workout:selected-day', null);
+  const [editorOpen, setEditorOpen] = useDraft<boolean>('view:workout:editor-open', false);
+  const [logging, setLogging] = useDraft<Exercise | null>('view:workout:logging', null);
+  const [importing, setImporting] = useDraft<boolean>('view:workout:importing', false);
+  const [imported, setImported] = useDraft<WorkoutDay[] | null>('view:workout:imported', null);
   const activeDay = selectedDay ?? todayWeekday;
   const exercises = state.days.find((entry) => entry.day === activeDay)?.exercises ?? [];
+
+  const completed = exercises.filter(exercise => recordFor(state, exercise, today).current).length;
+  const progress = exercises.length ? Math.round(completed / exercises.length * 100) : 0;
 
   function startImportFiles(files: { name: string; text: string }[]) {
     const { days } = parseWorkoutFiles(files);
@@ -295,10 +299,17 @@ export default function Workout({ state, today, save }: SectionProps) {
       <section className="surface stack workout-session">
         <div className="session-heading row between">
           <div>
-            <h2>{dayNames[activeDay]}</h2>
-            <p className="muted">{exercises.length ? `${exercises.length} ${exercises.length === 1 ? 'exercício' : 'exercícios'}` : 'Dia de descanso'}</p>
+            <h2>{dayNames[activeDay]} {activeDay === todayWeekday && <span className="pill">Hoje</span>}</h2>
+            <p className="muted">{exercises.length ? `${completed} de ${exercises.length} ${exercises.length === 1 ? "exercício" : "exercícios"}` : 'Dia de descanso'}</p>
           </div>
-          {activeDay === todayWeekday && <span className="pill">Hoje</span>}
+          {exercises.length > 0 && <div className="workout-ring" role="progressbar"
+            aria-label="Exercícios concluídos" aria-valuenow={progress} aria-valuetext={`${completed} de ${exercises.length}`}>
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="28" stroke="var(--line)" />
+              <circle cx="32" cy="32" r="28" pathLength="100" strokeDasharray={`${progress} 100`} />
+            </svg>
+            <strong>{progress}%</strong>
+          </div>}
         </div>
 
         {exercises.length ? (
@@ -310,7 +321,7 @@ export default function Workout({ state, today, save }: SectionProps) {
                   <div className="exercise-heading row between">
                     <div>
                       <h3>{exercise.name}</h3>
-                      <p className="muted">{exercise.sets} {exercise.sets === 1 ? 'série' : 'séries'} · {exercise.reps} repetições planejadas</p>
+                      <p className="muted">{exercise.sets} {exercise.sets === 1 ? 'série' : 'séries'} · {exercise.reps} rep.</p>
                     </div>
                     <button
                       type="button"

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { clearFormDrafts } from './draft';
 
 const shapes: Record<string, ReactNode> = {
   dumbbell: <><path d="M6 7v10M18 7v10M3 9v6m18-6v6M6 12h12"/></>,
@@ -27,13 +28,61 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const drag = useRef<{ y: number; pointer: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const titleId = useId();
   useEffect(() => {
     const node = ref.current;
-    if (node && !node.open) node.showModal();
-    return () => { if (node?.open) node.close(); };
+    if (node && !node.open) {
+      node.showModal();
+      node.focus({ preventScroll: true });
+    }
+    const viewport = window.visualViewport;
+    const syncViewport = () => {
+      if (!node) return;
+      node.style.setProperty('--visual-height', `${viewport?.height ?? window.innerHeight}px`);
+    };
+    const keepFocusedFieldVisible = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !node?.contains(target)) return;
+      window.setTimeout(() => target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100);
+    };
+    syncViewport();
+    viewport?.addEventListener('resize', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    node?.addEventListener('focusin', keepFocusedFieldVisible);
+    return () => {
+      viewport?.removeEventListener('resize', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      node?.removeEventListener('focusin', keepFocusedFieldVisible);
+      if (node?.open) node.close();
+    };
   }, []);
-  return <dialog ref={ref} aria-labelledby={titleId} onCancel={(event) => {event.preventDefault(); close();}}>
+  function startDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { y: event.clientY, pointer: event.pointerId };
+  }
+  function moveDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!drag.current || drag.current.pointer !== event.pointerId) return;
+    const delta = event.clientY - drag.current.y;
+    ref.current?.style.setProperty('--sheet-drag-y', `${Math.max(-160, Math.min(220, delta))}px`);
+  }
+  function endDrag(event: ReactPointerEvent<HTMLButtonElement>, cancelled = false) {
+    const start = drag.current;
+    drag.current = null;
+    ref.current?.style.removeProperty('--sheet-drag-y');
+    if (!start || cancelled) return;
+    const delta = event.clientY - start.y;
+    if (delta > 90) close();
+    else if (delta < -55) setExpanded(true);
+  }
+  return <dialog ref={ref} tabIndex={-1} aria-labelledby={titleId} onCancel={(event) => {event.preventDefault(); close();}}
+    className={expanded ? 'modal-expanded' : undefined}>
+    <button type="button" className="modal-grabber" aria-expanded={expanded} onClick={event => { if (!event.detail) setExpanded(!expanded); }} aria-label="Ajustar altura do painel. Use seta para cima para expandir e seta para baixo para reduzir."
+      onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={event => endDrag(event)}
+      onPointerCancel={event => endDrag(event, true)} onLostPointerCapture={event => endDrag(event, true)}
+      onKeyDown={event => { if (event.key === 'ArrowUp') setExpanded(true); if (event.key === 'ArrowDown') setExpanded(false); }} />
     <div className="modal-heading row between"><h2 id={titleId}>{title}</h2><button type="button" className="button button-ghost icon-button" aria-label="Fechar" onClick={close}><Icon name="close" /></button></div>
     {children}
   </dialog>;
@@ -56,7 +105,7 @@ export function Form({ children, onSave, onDone, action = 'Salvar' }: FormProps)
     setPending(true);
     setError('');
     try {
-      if (await onSave(data) !== false) onDone();
+      if (await onSave(data) !== false) { clearFormDrafts(); onDone(); }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Tente novamente.');
     } finally {

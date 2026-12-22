@@ -88,6 +88,34 @@ test('rejects cross-origin state writes', async () => {
   });
 });
 
+test('stores notification preferences per account and rejects account-switched state writes', async () => {
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ email: 'push@example.com', password: 'a-strong-password' }) });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const categories = Object.fromEntries(['workout', 'meals', 'body', 'records', 'conflicts'].map((key) => [key, { enabled: key === 'workout', time: '08:30' }]));
+    const saved = await fetch(`${origin}/api/notifications/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ settings: { timezone: 'America/Sao_Paulo', categories }, timezone: 'America/Sao_Paulo' }) });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await (await fetch(`${origin}/api/notifications/settings`, { headers: { cookie } })).json()).settings.categories, categories);
+    const mismatch = await fetch(`${origin}/api/state`, { headers: { cookie, 'x-gym-account': 'other%40example.com' } });
+    assert.equal(mismatch.status, 401);
+    const logout = await fetch(`${origin}/api/logout`, { method: 'POST', headers: { origin, cookie, 'x-gym-account': 'other%40example.com' } });
+    assert.equal(logout.status, 401);
+    const queuedConflict = await fetch(`${origin}/api/notifications/conflict`, { method: 'POST', headers: { origin, cookie } });
+    assert.deepEqual(await queuedConflict.json(), { queued: true });
+    const savedState = await fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ state: { days: [] }, revision: 0 }) });
+    assert.equal(savedState.status, 200);
+  });
+});
+
+test('rejects push subscriptions outside supported push hosts', async () => {
+  await withServer(async (origin) => {
+    const register = await fetch(`${origin}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ email: 'push@example.com', password: 'a-strong-password' }) });
+    const cookie = register.headers.get('set-cookie').split(';')[0];
+    const response = await fetch(`${origin}/api/notifications/subscribe`, { method: 'POST', headers: { 'content-type': 'application/json', origin, cookie }, body: JSON.stringify({ subscription: { endpoint: 'https://attacker.example/push', keys: { p256dh: 'abc', auth: 'def' } } }) });
+    assert.equal(response.status, 400);
+  });
+});
+
 test('does not invent nutrition values when the AI service is unavailable', async () => {
   await withServer(async (origin) => {
     const register = await fetch(`${origin}/api/register`, {

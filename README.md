@@ -30,9 +30,11 @@ Para acompanhar os logs, use `docker compose logs -f ryansgym`. Para parar e rem
 Para uso pessoal, o [plano Hobby da Vercel](https://vercel.com/docs/plans/hobby) hospeda a interface e a API. O Postgres do Supabase guarda as contas, sessões e registros em um esquema privado.
 
 1. Em um projeto Supabase dedicado, aplique [db/schema.sql](db/schema.sql) com acesso administrativo.
-2. Crie uma credencial Postgres de aplicação com acesso ao esquema `ryansgym`. Conceda `SELECT, INSERT` em `users`, `SELECT, INSERT, DELETE` em `sessions`, `SELECT, INSERT, UPDATE` em `user_state` e `USAGE` na sequência de usuários.
+2. Crie uma credencial Postgres de aplicação com acesso ao esquema `ryansgym`. Conceda `SELECT, INSERT` em `users`, `SELECT, INSERT, DELETE` em `sessions`, `SELECT, INSERT, UPDATE` em `user_state`, `SELECT, INSERT, UPDATE, DELETE` em `push_subscriptions` e `notification_preferences`, `SELECT, INSERT, DELETE` em `notification_deliveries`, `SELECT, INSERT, UPDATE` em `notification_conflicts` e `USAGE` na sequência de usuários.
 3. Na Vercel, defina `DATABASE_URL` como variável sensível de produção com a [URL do pool em modo transação](https://supabase.com/docs/guides/database/connecting-to-postgres). Use a URL sem parâmetros TLS e configure `DATABASE_CA` com o [certificado CA oficial do Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement), em formato PEM.
-4. Faça o deploy com `vercel --prod`. Abra o endereço publicado e verifique o cadastro ou login. A URL de produção funciona no Safari do iPhone.
+4. Aplique também as tabelas atuais de `db/schema.sql` para notificações. Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` no servidor. Gere um par VAPID com `npx web-push generate-vapid-keys` e use um endereço `mailto:` de suporte como assunto. Configure `CRON_SECRET` como segredo aleatório.
+5. Configure um agendador externo para chamar `GET /api/notifications/dispatch` a cada cinco minutos com `Authorization: Bearer <CRON_SECRET>`. A Vercel Hobby permite apenas uma execução diária, então este endpoint não é cadastrado em `vercel.json`. Você pode usar Supabase Cron com Vault ou um agendador compatível. Os lembretes são enviados na janela de cinco minutos após o horário escolhido.
+6. Faça o deploy com `vercel --prod`. Abra a URL HTTPS no Safari, adicione o RyansGym à Tela de Início e abra o ícone instalado. Em **Notificações**, ative o push e escolha categorias e horários.
 
 ## Hospedar numa VM com Docker
 
@@ -41,6 +43,16 @@ O [guia de hospedagem](deploy/README.md) mostra como subir o app numa VM Oracle 
 ## Usar no iPhone
 
 Abra a URL HTTPS da sua instalação no Safari e escolha **Compartilhar → Adicionar à Tela de Início**. A mesma conta acessa os registros de qualquer aparelho conectado a essa URL.
+
+As notificações push no iPhone exigem que o app esteja instalado na Tela de Início e que você aceite a permissão. O servidor guarda uma inscrição push por conta, então ativar em outro aparelho substitui a inscrição anterior. Sair remove a inscrição e mantém as preferências da conta. Em instalações com SQLite, as tabelas são criadas automaticamente. Em Postgres, aplique `db/schema.sql` antes de ativar o recurso. Login e logout continuam disponíveis se as tabelas ainda não tiverem sido aplicadas.
+
+## Uso offline
+
+Depois de entrar com conexão e carregar o app uma vez, abra-o pelo mesmo ícone no iPhone. Os registros ficam no IndexedDB, separados por conta. O app guarda rascunhos e preferências de navegação no armazenamento local. Ao sair, o acesso local é bloqueado. Volte a entrar na mesma conta para recuperar as pendências. Use em um aparelho pessoal e evite apagar os dados do site antes da sincronização.
+
+Se o app estiver fechado quando a internet voltar, abra-o para sincronizar. O botão Sincronizar tenta novamente. Se dois aparelhos editarem o mesmo campo, confira as duas versões antes de escolher. O calendário segue o fuso de São Paulo.
+
+Sem internet, use os catálogos locais ou informe os valores manualmente. Produtos novos ficam pendentes até a consulta por código de barras. Revise dados incompletos antes de contabilizá-los. A estimativa por IA e a análise de fotos exigem conexão.
 
 ## Composição das refeições
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useDraft } from './draft';
 import { dateLabel, display, number } from './core';
 import type { SectionProps } from './types';
 import { measures, saveMeasurement } from './measurements';
@@ -32,7 +32,7 @@ function ProgressChart({ history, unit }: { history: { date: string; value: numb
 }
 
 export default function Weight(props: SectionProps) {
-  const [body, setBody] = useState(false);
+  const [body, setBody] = useDraft<boolean>('view:weight:measurements', false);
   return <>
     <header className="page-heading stack">
       <h1>Corpo</h1>
@@ -46,7 +46,7 @@ export default function Weight(props: SectionProps) {
 }
 
 function WeighIns({ today, state, save }: SectionProps) {
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useDraft<string | null>('view:weight:editing', null);
   const history = [...state.weights].sort((a,b) => a.date.localeCompare(b.date));
   const latest = history.at(-1);
   const current = history.find((entry) => entry.date === editing);
@@ -79,20 +79,26 @@ function WeighIns({ today, state, save }: SectionProps) {
       )}</div> : <p className="empty-state">Nenhuma pesagem registrada.</p>}
     </section>
     {editing !== null && <Modal title="Registrar peso" close={() => setEditing(null)}>
-      <Form onSave={saveWeight} onDone={() => setEditing(null)}>
-        <label>Data<input name="date" type="date" defaultValue={editing} max={today} required /></label>
-        <label>Peso em kg<input name="kg" inputMode="decimal" defaultValue={current?.kg} required /></label>
-      </Form>
+      <WeightForm editing={editing} initial={current?.kg} today={today} onSave={saveWeight} onDone={() => setEditing(null)} />
     </Modal>}
   </>;
+}
+
+function WeightForm({ editing, initial, today, onSave, onDone }: { editing: string; initial?: number; today: string; onSave: (data: FormData) => Promise<boolean | void>; onDone: () => void }) {
+  const [date, setDate] = useDraft<string>(`weight:date:${editing}`, editing);
+  const [kg, setKg] = useDraft<string>(`weight:kg:${editing}`, initial === undefined ? '' : String(initial));
+  return <Form onSave={onSave} onDone={onDone}>
+    <label>Data<input name="date" type="date" value={date} onChange={event => setDate(event.target.value)} max={today} required /></label>
+    <label>Peso em kg<input name="kg" inputMode="decimal" value={kg} onChange={event => setKg(event.target.value)} required /></label>
+  </Form>;
 }
 
 type Region = keyof typeof measures;
 const regions = Object.keys(measures) as Region[];
 
 function Measurements({ today, state, save }: SectionProps) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Region>();
+  const [editing, setEditing] = useDraft<string | null>('view:weight:measurement-editing', null);
+  const [selected, setSelected] = useDraft<Region | undefined>('view:weight:selected-region', undefined);
   const history = [...(state.measurements ?? [])].sort((a, b) => b.date.localeCompare(a.date));
   const current = history.find(entry => entry.date === editing);
   const available = regions.filter(key => history.some(entry => entry[key] !== undefined));
@@ -148,15 +154,21 @@ function Measurements({ today, state, save }: SectionProps) {
       )}</div> : <p className="empty-state">Registre sua primeira medida para acompanhar a evolução em centímetros.</p>}
     </section>
     {editing !== null && <Modal title={current ? 'Editar medidas' : 'Registrar medidas'} close={() => setEditing(null)}>
-      <Form onSave={submit} onDone={() => setEditing(null)}>
-        <label>Data<input name="date" type="date" defaultValue={current?.date ?? today} max={today} required /></label>
-        <p className="muted">Preencha apenas as regiões que mediu, em centímetros.</p>
-        <div className="fields">{regions.map(key =>
-          <label key={key}>{measures[key]} (cm)
-            <input name={key} inputMode="decimal" defaultValue={current?.[key]} />
-          </label>
-        )}</div>
-      </Form>
+      <MeasurementsForm editing={editing} current={current} today={today} onSave={submit} onDone={() => setEditing(null)} />
     </Modal>}
   </>;
+}
+
+function MeasurementsForm({ editing, current, today, onSave, onDone }: { editing: string; current?: NonNullable<SectionProps['state']['measurements']>[number]; today: string; onSave: (data: FormData) => Promise<boolean | void>; onDone: () => void }) {
+  const [date, setDate] = useDraft<string>(`weight:measure-date:${editing}`, current?.date ?? today);
+  const [values, setValues] = useDraft<Partial<Record<Region, number | string>>>(`weight:measure-values:${editing}`, () => Object.fromEntries(regions.flatMap(key => current?.[key] === undefined ? [] : [[key, current[key]]])));
+  return <Form onSave={onSave} onDone={onDone}>
+    <label>Data<input name="date" type="date" value={date} onChange={event => setDate(event.target.value)} max={today} required /></label>
+    <p className="muted">Preencha apenas as regiões que mediu, em centímetros.</p>
+    <div className="fields">{regions.map(key =>
+      <label key={key}>{measures[key]} (cm)
+        <input name={key} inputMode="decimal" value={values[key] ?? ''} onChange={event => setValues(previous => ({ ...previous, [key]: event.target.value }))} />
+      </label>
+    )}</div>
+  </Form>;
 }
