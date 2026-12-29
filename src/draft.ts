@@ -30,16 +30,6 @@ export function remember(key: string, value: unknown) {
 function prefix(date: string) { return account + date + ':'; }
 export function viewKey(date: string) { return prefix(date) + 'view:screen'; }
 
-export function earlierDrafts(today: string) {
-  const days = new Set<string>();
-  for (const key of Object.keys(localStorage)) {
-    if (!key.startsWith(account)) continue;
-    const found = /^(\d{4}-\d\d-\d\d):(?!view:)/.exec(key.slice(account.length));
-    if (found && found[1] < today) days.add(found[1]);
-  }
-  return [...days].sort().reverse();
-}
-
 export function clearFormDrafts() {
   for (const key of mounted) localStorage.removeItem(key);
 }

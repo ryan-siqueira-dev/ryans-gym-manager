@@ -4,7 +4,7 @@ import { api } from './api';
 import { dateKey } from './core';
 import Notifications from './Notifications';
 import { activeKey, finishLogout, journal, logoutKey, remote, type Journal, type User } from './offline';
-import { read, remember, viewKey, earlierDrafts, selectDrafts } from './draft';
+import { read, remember, viewKey, selectDrafts } from './draft';
 import { useJournal } from './useJournal';
 import { Form, Icon } from './ui';
 import Workout from './Workout';
@@ -162,20 +162,16 @@ function Dashboard({email, initial, themeToggle, exit}: {
   email: string; initial: Journal; themeToggle: ReactNode; exit: (email: string, logout: boolean) => void;
 }) {
   const { state, save, sync, status, conflict, choose } = useJournal(email, initial, () => exit(email, false));
-  const [today, setToday] = useState(dateKey);
-  const [review, setReview] = useState('');
-  const date = review || today;
+  const [date, setDate] = useState(dateKey);
   selectDrafts(email, date);
   const [tab, setTab] = useState<Tab>(() => read(viewKey(date), { tab: 'workout' as Tab }).tab);
   const main = useRef<HTMLElement>(null);
-  const previous = earlierDrafts(today)[0];
 
   useEffect(() => {
     const refresh = () => {
-      if (dateKey() !== today) {
-        setReview('');
+      if (dateKey() !== date) {
         setTab('workout');
-        setToday(dateKey());
+        setDate(dateKey());
       }
     };
     document.addEventListener('visibilitychange', refresh);
@@ -184,7 +180,7 @@ function Dashboard({email, initial, themeToggle, exit}: {
       document.removeEventListener('visibilitychange', refresh);
       clearInterval(interval);
     };
-  }, [today]);
+  }, [date]);
 
   useLayoutEffect(() => {
     const key = viewKey(date);
@@ -200,11 +196,6 @@ function Dashboard({email, initial, themeToggle, exit}: {
       window.removeEventListener('pagehide', persist);
     };
   }, [tab, date]);
-
-  function switchDay(next: string) {
-    setReview(next);
-    setTab(read(viewKey(next || today), { tab: 'workout' as Tab }).tab);
-  }
 
   const Screen = tabs.find((entry) => entry.key === tab)!.Screen;
   return <div className="app-shell">
@@ -237,10 +228,6 @@ function Dashboard({email, initial, themeToggle, exit}: {
         {(['local', 'remote'] as const).map(side => <button key={side} onClick={() => choose(side)}>
           {side === 'local' ? 'Este aparelho' : 'Servidor'} · {JSON.stringify(conflict[side]) ?? 'Excluído'}
         </button>)}
-      </div>}
-      {(review || previous) && <div className="resume-note">
-        {review ? 'Editando ' + review : 'Rascunho de ' + previous}
-        <button onClick={() => switchDay(review ? '' : previous)}>{review ? 'Voltar para hoje' : 'Recuperar'}</button>
       </div>}
       <Screen key={date} state={state} today={date} save={save} />
     </main>
