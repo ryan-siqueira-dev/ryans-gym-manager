@@ -1,8 +1,12 @@
 importScripts('/push.js');
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(version).then(cache =>
-    cache.addAll(shell.map(url => new Request(url, { cache: 'reload' })))));
+  event.waitUntil((async () => {
+    const cache = await caches.open(version);
+    await cache.addAll(shell.map(url => new Request(url, { cache: 'reload' })));
+    // Let the next refresh use the new shell even with other tabs open.
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
